@@ -157,3 +157,22 @@ fn draft_shows_new_meld_row_initial_counter_and_validity() {
         .unwrap();
     assert!(rendre(&app, 100, 20).contains(" 2 │ [ 2]  ✗"));
 }
+
+#[test]
+fn suggestions_panel_lists_moves_with_points() {
+    let mut partie = partie_imposee();
+    partie.joueurs[0].main = vec![
+        Tuile::nouvelle_standard(1, Couleur::Rouge, 10),
+        Tuile::nouvelle_standard(2, Couleur::Bleu, 10),
+        Tuile::nouvelle_standard(3, Couleur::Jaune, 10),
+    ];
+    let mut app = App::depuis_partie(partie, sieges());
+    app.appliquer(crate::app::Action::Suggestions);
+    let ecran = rendre(&app, 100, 24);
+    assert!(ecran.contains("Suggestions (1)"), "{ecran}");
+    assert!(
+        ecran.contains("Poser     [10] [10] [10]   30 pts"),
+        "{ecran}"
+    );
+    assert!(ecran.contains("entrée appliquer au brouillon"));
+}

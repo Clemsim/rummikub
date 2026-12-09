@@ -25,6 +25,7 @@ pub fn action_depuis_touche(touche: KeyEvent) -> Option<Action> {
         KeyCode::Char('v') => Some(Action::Valider),
         KeyCode::Esc => Some(Action::Annuler),
         KeyCode::Char('s') => Some(Action::Trier),
+        KeyCode::Char('?') => Some(Action::Suggestions),
         KeyCode::Char('c') if touche.modifiers.contains(KeyModifiers::CONTROL) => {
             Some(Action::Quitter)
         }

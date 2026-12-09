@@ -1,14 +1,15 @@
 //! Rendu ratatui : tout part de la vue de l'humain (`App::vue`) et de son
 //! brouillon, jamais de la partie complète, pour ne rien afficher de secret.
 
-use crate::app::{App, FinDePartie, Issue, Zone};
-use crate::brouillon::{Brouillon, POINTS_POSE_INITIALE};
+use crate::app::{App, FinDePartie, Issue, Suggestions, Zone};
+use crate::brouillon::{Brouillon, POINTS_POSE_INITIALE, ranger};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use rummikub_core::combinaison::Combinaison;
+use rummikub_core::coups::Coup;
 use rummikub_core::partie::VuePartie;
 use rummikub_core::tuile::{Couleur, Tuile, TuileType};
 
@@ -129,9 +130,106 @@ pub fn dessiner(frame: &mut Frame, app: &App) {
         zone_etat,
     );
 
+    if let Some(suggestions) = &app.suggestions {
+        dessiner_suggestions(frame, app, suggestions);
+    }
     if let Some(fin) = app.fin_de_partie() {
         dessiner_fin(frame, &fin);
     }
+}
+
+/// Une suggestion sur une ligne : « Poser » et les combinaisons avec leurs
+/// points, ou « Compléter » et les combinaisons modifiées du plateau (les
+/// tuiles venues de la main soulignées)
+fn ligne_suggestion(app: &App, coup: &Coup) -> Line<'static> {
+    let (verbe, combinaisons): (&str, Vec<&Combinaison>) = match coup {
+        Coup::Poser(combinaisons) => ("Poser     ", combinaisons.iter().collect()),
+        Coup::Manipuler(plateau) => (
+            "Compléter ",
+            plateau
+                .iter()
+                .filter(|combinaison| !app.partie.plateau.combinaisons.contains(combinaison))
+                .collect(),
+        ),
+        Coup::Terminer | Coup::Piocher => ("", Vec::new()),
+    };
+    let mut spans = vec![Span::raw(verbe)];
+    for (i, combinaison) in combinaisons.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  │  ", Style::new().dark_gray()));
+        }
+        let mut rangee = (*combinaison).clone();
+        ranger(&mut rangee);
+        spans.extend(espacer(rangee.Tuiles.iter().map(|tuile| {
+            span_tuile_marquee(
+                tuile,
+                Marques {
+                    posee: matches!(coup, Coup::Manipuler(_))
+                        && app.brouillon.vient_de_la_main(tuile.id),
+                    ..Marques::default()
+                },
+            )
+        })));
+    }
+    if let Coup::Poser(combinaisons) = coup {
+        let points: u32 = combinaisons.iter().map(|c| c.points()).sum();
+        spans.push(Span::styled(
+            format!("   {points} pts"),
+            Style::new().green(),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// Le panneau des suggestions, centré ; la suggestion choisie en vidéo
+/// inverse, la liste défile pour qu'elle reste visible
+fn dessiner_suggestions(frame: &mut Frame, app: &App, suggestions: &Suggestions) {
+    let zone_ecran = frame.area();
+    let largeur = zone_ecran.width.saturating_sub(4).min(90);
+    let hauteur = (suggestions.coups.len() as u16 + 4).min(zone_ecran.height.saturating_sub(2));
+    let [zone] = Layout::vertical([Constraint::Length(hauteur)])
+        .flex(Flex::Center)
+        .areas(zone_ecran);
+    let [zone] = Layout::horizontal([Constraint::Length(largeur)])
+        .flex(Flex::Center)
+        .areas(zone);
+
+    let visibles = hauteur.saturating_sub(4) as usize;
+    let debut = (suggestions.index + 1).saturating_sub(visibles);
+    let mut lignes: Vec<Line> = suggestions
+        .coups
+        .iter()
+        .enumerate()
+        .skip(debut)
+        .take(visibles)
+        .map(|(i, coup)| {
+            let ligne = ligne_suggestion(app, coup);
+            if i == suggestions.index {
+                ligne.patch_style(Style::new().add_modifier(Modifier::REVERSED))
+            } else {
+                ligne
+            }
+        })
+        .collect();
+    lignes.push(Line::from(""));
+    lignes.push(
+        Line::from("↑↓ choisir · entrée appliquer au brouillon · échap fermer")
+            .style(Style::new().dark_gray()),
+    );
+
+    let titre = if app.brouillon.est_modifie() {
+        format!(
+            " Suggestions ({}) — remplacent votre brouillon ",
+            suggestions.coups.len()
+        )
+    } else {
+        format!(" Suggestions ({}) ", suggestions.coups.len())
+    };
+    frame.render_widget(Clear, zone);
+    frame.render_widget(
+        Paragraph::new(lignes).block(Block::bordered().title(titre)),
+        zone,
+    );
 }
 
 /// Deux lignes en bas : l'état (erreur, message, à qui de jouer), puis les
@@ -155,7 +253,7 @@ fn lignes_etat(app: &App) -> Vec<Line<'static>> {
         "n nouvelle partie · q quitter"
     } else {
         "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
-         v valider · p piocher · échap annuler · s tri · q quitter"
+         v valider · p piocher · échap annuler · s tri · ? suggestions · q quitter"
     };
     vec![
         Line::from(Span::styled(format!(" {etat}"), style)),

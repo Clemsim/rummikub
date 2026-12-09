@@ -242,3 +242,59 @@ fn runs_are_arranged_with_jokers_in_gaps() {
     ranger(&mut fin);
     assert_eq!(ids(&fin.Tuiles), vec![52, 1, 2]);
 }
+
+#[test]
+fn applying_a_meld_suggestion_moves_hand_tiles_to_new_melds() {
+    let mut b = brouillon(
+        vec![
+            std(1, Couleur::Rouge, 10),
+            std(2, Couleur::Bleu, 10),
+            std(3, Couleur::Jaune, 10),
+            std(4, Couleur::Noir, 2),
+        ],
+        vec![],
+        false,
+    );
+    let coup = Coup::Poser(vec![Combinaison::nouvelle(vec![
+        std(3, Couleur::Jaune, 10),
+        std(1, Couleur::Rouge, 10),
+        std(2, Couleur::Bleu, 10),
+    ])]);
+    b.appliquer_coup(&coup).unwrap();
+    assert_eq!(ids(&b.main), vec![4]);
+    // Rangée par couleur
+    assert_eq!(ids(&b.combinaisons[0].Tuiles), vec![1, 2, 3]);
+    assert!(matches!(b.soumission(), Ok(Soumission::Poser(_))));
+}
+
+#[test]
+fn applying_a_manipulation_replaces_the_board() {
+    let mut b = brouillon(
+        vec![std(1, Couleur::Rouge, 7), std(2, Couleur::Rouge, 1)],
+        vec![vec![
+            std(10, Couleur::Bleu, 7),
+            std(11, Couleur::Jaune, 7),
+            std(12, Couleur::Noir, 7),
+        ]],
+        true,
+    );
+    let coup = Coup::Manipuler(vec![Combinaison::nouvelle(vec![
+        std(10, Couleur::Bleu, 7),
+        std(11, Couleur::Jaune, 7),
+        std(12, Couleur::Noir, 7),
+        std(1, Couleur::Rouge, 7),
+    ])]);
+    b.appliquer_coup(&coup).unwrap();
+    assert_eq!(ids(&b.main), vec![2]);
+    assert_eq!(ids(&b.combinaisons[0].Tuiles), vec![1, 10, 11, 12]);
+    assert!(matches!(b.soumission(), Ok(Soumission::Plateau(_))));
+}
+
+#[test]
+fn suggestion_with_foreign_tile_is_refused() {
+    let mut b = brouillon(vec![std(1, Couleur::Rouge, 7)], vec![], true);
+    let coup = Coup::Poser(vec![Combinaison::nouvelle(vec![std(99, Couleur::Bleu, 7)])]);
+    assert!(b.appliquer_coup(&coup).is_err());
+    assert!(b.appliquer_coup(&Coup::Piocher).is_err());
+    assert!(!b.est_modifie());
+}

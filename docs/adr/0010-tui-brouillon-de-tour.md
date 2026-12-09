@@ -45,10 +45,13 @@ Le core, lui, accepte n'importe quel état de plateau légal via
 
 - L'humain a accès à tous les coups légaux, y compris ceux que
   l'énumération ne couvre pas.
-- Les suggestions (`coups_possibles`) pourront s'appliquer au brouillon comme
-  une aide, sans limiter le jeu.
-- Un test d'intégration rejoue via le brouillon les poses du bot heuristique
-  sur plusieurs parties : chaque soumission doit être acceptée par le core.
+- Les suggestions (`?`, depuis `coups_possibles`) s'appliquent au brouillon
+  comme une aide, sans limiter le jeu. Calculées depuis l'état du début de
+  tour, elles remplacent le brouillon ; les doublons visuels (deux
+  exemplaires d'une même tuile) sont fusionnés.
+- Des tests d'intégration rejouent via le brouillon les poses du bot
+  heuristique, puis les suggestions (poses et remaniements), sur plusieurs
+  parties : chaque soumission doit être acceptée par le core.
 
 ## Remarque sur le core (corrigée)
 

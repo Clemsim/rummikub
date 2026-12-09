@@ -43,6 +43,7 @@ fn editing_keys_map_to_draft_actions() {
         (KeyCode::Char('v'), Action::Valider),
         (KeyCode::Esc, Action::Annuler),
         (KeyCode::Char('s'), Action::Trier),
+        (KeyCode::Char('?'), Action::Suggestions),
     ];
     for (code, action) in cas {
         assert_eq!(

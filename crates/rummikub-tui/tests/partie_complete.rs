@@ -71,3 +71,42 @@ fn test_draft_submissions_are_accepted_by_core() {
         "le test doit réellement exercer des poses ({poses})"
     );
 }
+
+/// L'humain applique à chaque tour la première suggestion puis valide :
+/// poses comme remaniements, chaque suggestion appliquée au brouillon doit
+/// être acceptée par le core.
+#[test]
+fn test_applied_suggestions_are_accepted_by_core() {
+    use rummikub_core::coups::Coup;
+    use rummikub_tui::app::suggestions_pour;
+
+    let mut remaniements = 0;
+    for graine in 0..10 {
+        let mut app = App::nouvelle_avec_graine(graine);
+        let mut tours = 0;
+        while app.fin_de_partie().is_none() && tours < 400 {
+            assert!(app.erreur_ia.is_none(), "{:?}", app.erreur_ia);
+            if !app.tour_humain() {
+                app.attendre_ia();
+            } else {
+                let suggestions = suggestions_pour(&app.partie);
+                if suggestions.is_empty() {
+                    app.appliquer(Action::Piocher);
+                } else {
+                    if matches!(suggestions[0], Coup::Manipuler(_)) {
+                        remaniements += 1;
+                    }
+                    app.appliquer(Action::Suggestions);
+                    app.appliquer(Action::Deposer);
+                    app.appliquer(Action::Valider);
+                }
+                assert!(app.message.is_none(), "graine {graine} : {:?}", app.message);
+            }
+            tours += 1;
+        }
+    }
+    assert!(
+        remaniements > 0,
+        "le test doit aussi exercer des remaniements"
+    );
+}

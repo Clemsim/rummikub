@@ -11,6 +11,7 @@
 //! Aucune I/O : tout se teste directement.
 
 use rummikub_core::combinaison::Combinaison;
+use rummikub_core::coups::Coup;
 use rummikub_core::partie::VuePartie;
 use rummikub_core::tuile::{Tuile, TuileType};
 use std::collections::BTreeSet;
@@ -307,6 +308,47 @@ impl Brouillon {
         Ok(Soumission::Poser(
             self.combinaisons[self.verrouillees..].to_vec(),
         ))
+    }
+
+    /// Applique une suggestion (`coups_possibles`) au brouillon : une pose
+    /// ajoute ses combinaisons à la fin du plateau, une manipulation remplace
+    /// le plateau. Chaque tuile ajoutée doit être dans la main du brouillon.
+    /// À appeler sur un brouillon de départ : les suggestions sont calculées
+    /// depuis l'état du début de tour.
+    pub fn appliquer_coup(&mut self, coup: &Coup) -> Result<(), String> {
+        let (nouvelles, plateau) = match coup {
+            Coup::Poser(combinaisons) => (combinaisons.clone(), None),
+            Coup::Manipuler(plateau) => (Vec::new(), Some(plateau.clone())),
+            Coup::Terminer | Coup::Piocher => {
+                return Err("Ce coup ne s'applique pas au brouillon.".to_string());
+            }
+        };
+        let ids_plateau: BTreeSet<u8> = self
+            .combinaisons
+            .iter()
+            .flat_map(|combinaison| &combinaison.Tuiles)
+            .map(|tuile| tuile.id)
+            .collect();
+        let ids_main: BTreeSet<u8> = self.main.iter().map(|tuile| tuile.id).collect();
+        let ajoutees: BTreeSet<u8> = nouvelles
+            .iter()
+            .chain(plateau.iter().flatten())
+            .flat_map(|combinaison| &combinaison.Tuiles)
+            .map(|tuile| tuile.id)
+            .filter(|id| !ids_plateau.contains(id))
+            .collect();
+        if !ajoutees.is_subset(&ids_main) {
+            return Err("Cette suggestion ne correspond plus à votre main.".to_string());
+        }
+
+        self.selection.clear();
+        if let Some(plateau) = plateau {
+            self.combinaisons = plateau;
+        }
+        self.combinaisons.extend(nouvelles);
+        self.combinaisons.iter_mut().for_each(ranger);
+        self.main.retain(|tuile| !ajoutees.contains(&tuile.id));
+        Ok(())
     }
 
     /// Index de la combinaison qui contient la tuile, s'il y en a une

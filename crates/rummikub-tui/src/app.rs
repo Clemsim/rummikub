@@ -5,6 +5,7 @@
 
 use crate::adversaires::{self, Adversaire, TourJoue, nom_tuile};
 use crate::brouillon::{Brouillon, Cible, Soumission};
+use rummikub_core::coups::{Coup, coups_possibles};
 use rummikub_core::partie::{Partie, VuePartie};
 use rummikub_core::tuile::Tuile;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -33,6 +34,8 @@ pub enum Action {
     Annuler,
     /// Change l'ordre de tri de la main
     Trier,
+    /// Ouvre ou ferme le panneau des suggestions
+    Suggestions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,48 @@ pub enum Direction {
 pub enum Zone {
     Plateau,
     Main,
+}
+
+/// Le panneau des suggestions : les poses et manipulations énumérées par
+/// le core depuis l'état du début de tour, et celle qui est choisie
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestions {
+    pub coups: Vec<Coup>,
+    pub index: usize,
+}
+
+/// Les suggestions pour le joueur courant : les poses et manipulations de
+/// `coups_possibles` (déjà triées, poses les plus rentables d'abord), sans
+/// doublon visuel — deux exemplaires d'une même tuile donnent le même coup.
+/// N'utilise que la main du joueur courant et le plateau : rien de caché.
+pub fn suggestions_pour(partie: &Partie) -> Vec<Coup> {
+    let mut copie = partie.clone();
+    copie.ouvrir_tour();
+    let mut vus = std::collections::HashSet::new();
+    coups_possibles(&copie)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|coup| matches!(coup, Coup::Poser(_) | Coup::Manipuler(_)))
+        .filter(|coup| vus.insert(signature(coup)))
+        .collect()
+}
+
+/// Ce qui distingue visuellement un coup : les (couleur, valeur) de chaque
+/// combinaison, sans les identifiants
+fn signature(coup: &Coup) -> Vec<Vec<rummikub_core::tuile::TuileType>> {
+    let combinaisons = match coup {
+        Coup::Poser(c) | Coup::Manipuler(c) => c,
+        Coup::Terminer | Coup::Piocher => return Vec::new(),
+    };
+    let mut signature: Vec<Vec<_>> = combinaisons
+        .iter()
+        .map(|combinaison| combinaison.Tuiles.iter().map(|t| t.Type).collect())
+        .collect();
+    signature
+        .iter_mut()
+        .for_each(|types| types.sort_by_key(|t| format!("{t:?}")));
+    signature.sort_by_key(|types| format!("{types:?}"));
+    signature
 }
 
 /// Position du curseur. Sur le plateau, `ligne` désigne une combinaison ;
@@ -117,6 +162,8 @@ pub struct App {
     /// partie après chaque tour
     pub brouillon: Brouillon,
     pub curseur: Curseur,
+    /// Panneau des suggestions, s'il est ouvert
+    pub suggestions: Option<Suggestions>,
     /// Tour d'IA en cours de calcul dans un thread
     calcul: Option<CalculIa>,
 }
@@ -170,6 +217,7 @@ impl App {
             erreur_ia: None,
             brouillon,
             curseur: Curseur::default(),
+            suggestions: None,
             calcul: None,
         }
     }
@@ -223,6 +271,10 @@ impl App {
     pub fn appliquer(&mut self, action: Action) {
         // Un message ne survit pas à l'action suivante
         self.message = None;
+        if self.suggestions.is_some() {
+            self.appliquer_dans_suggestions(action);
+            return;
+        }
         let resultat = match action {
             Action::Quitter => {
                 self.quitter = true;
@@ -261,9 +313,61 @@ impl App {
                 self.brouillon.trier(self.brouillon.tri.suivant());
                 Ok(())
             }
+            Action::Suggestions => self.ouvrir_suggestions(),
         };
         if let Err(message) = resultat {
             self.message = Some(message);
+        }
+    }
+
+    fn ouvrir_suggestions(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        let coups = suggestions_pour(&self.partie);
+        if coups.is_empty() {
+            return Err(
+                "Aucune suggestion : piochez (p), ou cherchez un remaniement vous-même."
+                    .to_string(),
+            );
+        }
+        self.suggestions = Some(Suggestions { coups, index: 0 });
+        Ok(())
+    }
+
+    /// Panneau ouvert : ↑/↓ choisissent, Entrée applique, Échap ou ?
+    /// ferment ; les autres actions sont ignorées (sauf quitter)
+    fn appliquer_dans_suggestions(&mut self, action: Action) {
+        let Some(suggestions) = self.suggestions.as_mut() else {
+            return;
+        };
+        match action {
+            Action::Deplacer(Direction::Haut) => {
+                suggestions.index = suggestions.index.saturating_sub(1);
+            }
+            Action::Deplacer(Direction::Bas) => {
+                suggestions.index = (suggestions.index + 1).min(suggestions.coups.len() - 1);
+            }
+            Action::Deposer => {
+                let coup = suggestions.coups[suggestions.index].clone();
+                self.suggestions = None;
+                // La suggestion part de l'état du début de tour : elle
+                // remplace le brouillon
+                self.synchroniser_brouillon();
+                match self.brouillon.appliquer_coup(&coup) {
+                    Ok(()) => {
+                        self.curseur = Curseur {
+                            zone: Zone::Plateau,
+                            ligne: self.brouillon.combinaisons.len().saturating_sub(1),
+                            colonne: 0,
+                        };
+                        self.message =
+                            Some("Suggestion appliquée : ajustez-la ou validez (v).".to_string());
+                    }
+                    Err(erreur) => self.message = Some(erreur),
+                }
+            }
+            Action::Annuler | Action::Suggestions => self.suggestions = None,
+            Action::Quitter => self.quitter = true,
+            _ => {}
         }
     }
 
@@ -418,6 +522,7 @@ impl App {
     /// annuler les modifications)
     fn synchroniser_brouillon(&mut self) {
         self.brouillon = Brouillon::depuis_vue(&self.vue(), self.brouillon.tri);
+        self.suggestions = None;
         self.borner_curseur();
     }
 

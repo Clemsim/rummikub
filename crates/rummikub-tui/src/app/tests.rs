@@ -238,3 +238,94 @@ fn editing_is_refused_outside_human_turn() {
     app.appliquer(Action::Selectionner);
     assert_eq!(app.message.as_deref(), Some("Ce n'est pas votre tour."));
 }
+
+#[test]
+fn suggestions_open_apply_and_validate() {
+    use Action::*;
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 10),
+        std(2, Couleur::Bleu, 10),
+        std(3, Couleur::Jaune, 10),
+        std(4, Couleur::Noir, 2),
+    ]);
+    app.appliquer(Suggestions);
+    let panneau = app.suggestions.as_ref().expect("une pose de 30 existe");
+    assert_eq!(panneau.coups.len(), 1);
+
+    // Les flèches restent dans le panneau, le curseur ne bouge pas
+    let curseur = app.curseur;
+    actions(
+        &mut app,
+        &[Deplacer(Direction::Bas), Deplacer(Direction::Haut)],
+    );
+    assert_eq!(app.curseur, curseur);
+    assert_eq!(app.suggestions.as_ref().unwrap().index, 0);
+
+    app.appliquer(Deposer);
+    assert!(app.suggestions.is_none());
+    assert_eq!(app.brouillon.combinaisons.len(), 1);
+    assert_eq!(app.curseur.zone, Zone::Plateau);
+    app.appliquer(Valider);
+    assert_eq!(app.message, None);
+    assert!(app.partie.joueurs[0].a_fait_pose_initiale);
+}
+
+#[test]
+fn suggestions_replace_a_modified_draft_and_escape_closes() {
+    use Action::*;
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 10),
+        std(2, Couleur::Bleu, 10),
+        std(3, Couleur::Jaune, 10),
+        std(4, Couleur::Noir, 2),
+    ]);
+    // Brouillon modifié : le 2 noir seul dans une combinaison
+    actions(&mut app, &[Deplacer(Direction::Droite); 3]);
+    actions(
+        &mut app,
+        &[Selectionner, Deplacer(Direction::Haut), Deposer],
+    );
+    assert!(app.brouillon.est_modifie());
+
+    actions(&mut app, &[Suggestions, Annuler]);
+    assert!(app.suggestions.is_none());
+    assert!(
+        app.brouillon.est_modifie(),
+        "fermer ne touche pas au brouillon"
+    );
+
+    actions(&mut app, &[Suggestions, Deposer]);
+    // Le 2 noir est revenu en main, seule la pose suggérée reste
+    assert_eq!(app.brouillon.main.len(), 1);
+    assert_eq!(app.brouillon.combinaisons.len(), 1);
+}
+
+#[test]
+fn no_suggestion_gives_a_message() {
+    let mut app = app_avec_main(vec![std(1, Couleur::Rouge, 1), std(2, Couleur::Bleu, 5)]);
+    app.appliquer(Action::Suggestions);
+    assert!(app.suggestions.is_none());
+    assert!(
+        app.message
+            .as_deref()
+            .unwrap()
+            .starts_with("Aucune suggestion")
+    );
+}
+
+#[test]
+fn duplicate_tiles_do_not_duplicate_suggestions() {
+    let mut partie =
+        Partie::nouvelle_avec_graine(vec!["Vous".to_string(), "Bot".to_string()], 1).unwrap();
+    partie.joueurs[0].a_fait_pose_initiale = true;
+    // Deux exemplaires du 7 rouge : une seule suggestion pour compléter le groupe
+    partie.joueurs[0].main = vec![std(1, Couleur::Rouge, 7), std(2, Couleur::Rouge, 7)];
+    partie
+        .plateau
+        .placer_combinaison(rummikub_core::combinaison::Combinaison::nouvelle(vec![
+            std(10, Couleur::Bleu, 7),
+            std(11, Couleur::Jaune, 7),
+            std(12, Couleur::Noir, 7),
+        ]));
+    assert_eq!(suggestions_pour(&partie).len(), 1);
+}
