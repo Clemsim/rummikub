@@ -100,3 +100,28 @@ fn test_les_recompenses_suivent_le_score_officiel() {
     partie.joueurs[0].main = vec![standard(2, Couleur::Bleu, 3)];
     assert_eq!(recompenses_finales(&partie), vec![0.0, 0.0]);
 }
+
+#[test]
+fn test_jouer_tour_observe_rapporte_les_coups_du_tour() {
+    let mut partie =
+        Partie::nouvelle_avec_graine(vec!["A".to_string(), "B".to_string()], 3).unwrap();
+    let recherche = IsMcts {
+        simulations: 20,
+        threads: 1,
+        ..IsMcts::default()
+    };
+    let mut observes = Vec::new();
+    recherche
+        .jouer_tour_observe(&mut partie, |coup, points| {
+            observes.push((coup.clone(), points))
+        })
+        .unwrap();
+
+    // Le tour se termine toujours par Terminer ou Piocher, observé en dernier
+    assert!(!observes.is_empty());
+    assert!(matches!(
+        observes.last().unwrap().0,
+        Coup::Terminer | Coup::Piocher
+    ));
+    assert_eq!(partie.index_joueur_courant, 1);
+}

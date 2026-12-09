@@ -149,12 +149,24 @@ impl IsMcts {
     /// après chaque pose ou manipulation (un tour peut comporter plusieurs
     /// coups), et un coup Terminer ou Piocher le clôt.
     pub fn jouer_tour(&self, partie: &mut Partie) -> Result<(), String> {
+        self.jouer_tour_observe(partie, |_, _| {})
+    }
+
+    /// Comme jouer_tour, mais `observateur` reçoit chaque coup une fois joué,
+    /// avec les points qu'il a rapportés (une interface s'en sert pour
+    /// journaliser le tour sans dupliquer la recherche).
+    pub fn jouer_tour_observe(
+        &self,
+        partie: &mut Partie,
+        mut observateur: impl FnMut(&Coup, u32),
+    ) -> Result<(), String> {
         partie.ouvrir_tour();
         loop {
             let coup = self
                 .choisir_coup(partie)?
                 .expect("Piocher est toujours un coup disponible");
-            jouer_coup(partie, coup)?;
+            let points = jouer_coup(partie, coup.clone())?;
+            observateur(&coup, points);
             if partie.gagnant().is_some() || !matches!(partie.tour, Tour::Ouvert { .. }) {
                 return Ok(());
             }
