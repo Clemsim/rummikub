@@ -50,10 +50,13 @@ Le core, lui, accepte n'importe quel état de plateau légal via
 - Un test d'intégration rejoue via le brouillon les poses du bot heuristique
   sur plusieurs parties : chaque soumission doit être acceptée par le core.
 
-## Remarque sur le core
+## Remarque sur le core (corrigée)
 
-`terminer_tour` considère qu'un joueur « a joué » dès que le plateau diffère
-du début de tour. Un simple réarrangement du plateau, sans tuile venue de la
-main, passe donc pour un tour joué, alors que la règle officielle impose de
-poser au moins une tuile ou de piocher. Le brouillon l'interdit côté TUI ;
-le core pourrait le vérifier lui-même.
+`terminer_tour` considérait qu'un joueur « avait joué » dès que le plateau
+différait du début de tour : un simple réarrangement, sans tuile venue de la
+main, évitait la pioche et remettait à zéro le compteur de blocage (ADR
+0004). Le core se base désormais sur la main (`a_deja_joue_ce_tour` : la
+main a diminué) et un tour terminé sans pose restaure le plateau du début
+de tour. Les IA n'étaient pas concernées (toutes leurs manipulations posent
+une tuile de la main) : 30 parties heuristique contre ISMCTS à graine fixe
+donnent des résultats identiques avant et après la correction.

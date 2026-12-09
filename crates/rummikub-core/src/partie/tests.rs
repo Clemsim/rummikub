@@ -482,3 +482,57 @@ fn test_vue_pour_ne_montrer_que_sa_propre_main() {
     // Identifiant inconnu : erreur
     assert!(partie.vue_pour(9).is_err());
 }
+
+/// Partie où Alice a fait sa pose initiale et où le plateau contient la
+/// suite bleue 4..=9 ; c'est à nouveau le tour d'Alice, sa main ne peut
+/// rien y ajouter.
+fn partie_avec_suite_bleue_4_a_9() -> Partie {
+    let mut partie = partie_deux_joueurs();
+    partie.joueurs[0].a_fait_pose_initiale = true;
+    partie.joueurs[0].main = vec![standard(90, Couleur::Rouge, 1)];
+    partie.plateau.placer_combinaison(Combinaison::nouvelle(
+        (4..=9).map(|v| standard(v, Couleur::Bleu, v)).collect(),
+    ));
+    partie
+}
+
+fn suite_bleue(valeurs: std::ops::RangeInclusive<u8>) -> Combinaison {
+    Combinaison::nouvelle(valeurs.map(|v| standard(v, Couleur::Bleu, v)).collect())
+}
+
+#[test]
+fn test_rearranging_the_board_alone_is_not_a_played_turn() {
+    let mut partie = partie_avec_suite_bleue_4_a_9();
+    partie.ouvrir_tour();
+
+    // Couper la suite en deux est une manipulation acceptée…
+    partie
+        .soumettre_plateau(vec![suite_bleue(4..=6), suite_bleue(7..=9)])
+        .unwrap();
+    // … mais aucune tuile de la main n'a été posée : ce n'est pas un coup joué
+    assert!(!partie.a_deja_joue_ce_tour());
+    assert!(partie.terminer_tour().is_err());
+
+    // Piocher reste possible, et le réarrangement est annulé
+    assert!(partie.piocher().unwrap().is_some());
+    assert_eq!(partie.plateau.combinaisons, vec![suite_bleue(4..=9)]);
+    assert_eq!(partie.index_joueur_courant, 1);
+}
+
+#[test]
+fn test_rearranging_does_not_reset_the_blocking_counter() {
+    let mut partie = partie_avec_suite_bleue_4_a_9();
+    partie.pioche.clear();
+    partie.tours_sans_pose = 1;
+
+    partie.ouvrir_tour();
+    partie
+        .soumettre_plateau(vec![suite_bleue(4..=6), suite_bleue(7..=9)])
+        .unwrap();
+    // Passe à sac vide : autorisée, mais c'est un tour sans pose
+    partie.terminer_tour().unwrap();
+    assert_eq!(partie.tours_sans_pose, 2);
+    assert!(partie.est_terminee());
+    // Le réarrangement n'a pas survécu à la passe
+    assert_eq!(partie.plateau.combinaisons, vec![suite_bleue(4..=9)]);
+}

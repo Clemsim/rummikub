@@ -120,10 +120,11 @@ impl Partie {
 
     /// Le joueur courant ne pose rien : il pioche une tuile et son tour se
     /// termine immédiatement (règle officielle). Si le sac est vide, il passe
-    /// simplement son tour et la méthode retourne None.
+    /// simplement son tour et la méthode retourne None. Un réarrangement du
+    /// plateau fait pendant le tour est annulé.
     ///
     /// Erreur si aucun tour n'est ouvert (ouvrir_tour) ou si le joueur a déjà
-    /// posé ou manipulé pendant ce tour.
+    /// posé une tuile de sa main pendant ce tour.
     pub fn piocher(&mut self) -> Result<Option<Tuile>, String> {
         if !self.tour_ouvert() {
             return Err(
@@ -260,8 +261,10 @@ impl Partie {
     /// Erreurs :
     /// - aucun tour ouvert (ouvrir_tour) ;
     /// - plateau invalide : le tour est alors annulé (annuler_tour) ;
-    /// - le joueur n'a rien joué alors que le sac contient encore des tuiles :
-    ///   il doit jouer ou piocher, la passe n'étant permise qu'à sac vide.
+    /// - le joueur n'a posé aucune tuile de sa main alors que le sac contient
+    ///   encore des tuiles : il doit jouer ou piocher, la passe n'étant
+    ///   permise qu'à sac vide (un simple réarrangement du plateau ne compte
+    ///   pas comme un coup joué, et il est annulé en cas de passe).
     pub fn terminer_tour(&mut self) -> Result<(), String> {
         if !self.tour_ouvert() {
             return Err(
@@ -285,27 +288,41 @@ impl Partie {
         matches!(self.tour, Tour::Ouvert { .. })
     }
 
-    /// Le joueur a-t-il déjà posé ou manipulé pendant le tour en cours ?
-    /// (public : les IA en ont besoin pour savoir si terminer le tour est
-    /// une option légale)
+    /// Le joueur a-t-il posé au moins une tuile de sa main pendant le tour
+    /// en cours ? (public : les IA en ont besoin pour savoir si terminer le
+    /// tour est une option légale)
+    ///
+    /// Seule la main compte, pas le plateau : un simple réarrangement des
+    /// combinaisons posées, sans tuile venue de la main, n'est pas un tour
+    /// joué (règle officielle : poser au moins une tuile, sinon piocher).
+    /// Pendant un tour ouvert la main ne peut que diminuer (piocher termine
+    /// le tour), comparer les tailles suffit.
     pub fn a_deja_joue_ce_tour(&self) -> bool {
         match &self.tour {
-            Tour::Ouvert { plateau_debut, .. } => *plateau_debut != self.plateau,
+            Tour::Ouvert { main_debut, .. } => self.joueur_courant().main.len() < main_debut.len(),
             Tour::Repos => false,
         }
     }
 
     /// Ferme le tour (Tour::Repos) et passe au joueur suivant
     fn fin_de_tour(&mut self) {
+        let a_joue = self.a_deja_joue_ce_tour();
         // Comptabilise les tours sans pose : la détection du blocage (sac
         // vide) en dépend
-        if !self.a_deja_joue_ce_tour() {
-            self.tours_sans_pose += 1;
-        } else {
+        if a_joue {
             self.tours_sans_pose = 0;
+        } else {
+            self.tours_sans_pose += 1;
         }
 
-        self.tour = Tour::Repos;
+        // Tour sans pose (pioche, ou passe à sac vide) : un éventuel
+        // réarrangement du plateau est annulé, le plateau du début de tour
+        // est restauré
+        if let Tour::Ouvert { plateau_debut, .. } = std::mem::replace(&mut self.tour, Tour::Repos)
+            && !a_joue
+        {
+            self.plateau = plateau_debut;
+        }
         self.index_joueur_courant = (self.index_joueur_courant + 1) % self.joueurs.len();
     }
 
