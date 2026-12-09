@@ -1,12 +1,14 @@
-//! Rendu ratatui : tout part de la vue de l'humain (`App::vue`), jamais de
-//! la partie complète, pour ne rien afficher de secret.
+//! Rendu ratatui : tout part de la vue de l'humain (`App::vue`) et de son
+//! brouillon, jamais de la partie complète, pour ne rien afficher de secret.
 
-use crate::app::{App, FinDePartie, Issue};
+use crate::app::{App, FinDePartie, Issue, Zone};
+use crate::brouillon::{Brouillon, POINTS_POSE_INITIALE};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use rummikub_core::combinaison::Combinaison;
 use rummikub_core::partie::VuePartie;
 use rummikub_core::tuile::{Couleur, Tuile, TuileType};
 
@@ -33,55 +35,108 @@ pub fn span_tuile(tuile: &Tuile) -> Span<'static> {
     Span::styled(texte, Style::new().fg(couleur).add_modifier(Modifier::BOLD))
 }
 
-/// Ordre d'affichage de la main : par couleur puis valeur, jokers à la fin
-pub fn trier_main(main: &mut [Tuile]) {
-    main.sort_by_key(|tuile| match tuile.Type {
-        TuileType::Standard { couleur, valeur } => (0, Some(couleur), valeur),
-        TuileType::Joker => (1, None, 0),
-    });
+/// État d'affichage d'une tuile dans le brouillon
+#[derive(Debug, Clone, Copy, Default)]
+struct Marques {
+    /// Sous le curseur : vidéo inverse
+    curseur: bool,
+    /// Sélectionnée : fond gris
+    selection: bool,
+    /// Posée depuis la main pendant ce tour : soulignée
+    posee: bool,
+    /// Combinaison verrouillée : atténuée
+    attenuee: bool,
 }
 
-/// Une suite de tuiles séparées par un espace (permet le retour à la ligne)
-fn spans_tuiles<'a>(tuiles: impl IntoIterator<Item = &'a Tuile>) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    for (i, tuile) in tuiles.into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw(" "));
-        }
-        spans.push(span_tuile(tuile));
+fn span_tuile_marquee(tuile: &Tuile, marques: Marques) -> Span<'static> {
+    let mut span = span_tuile(tuile);
+    if marques.selection {
+        span = span.bg(Color::DarkGray);
     }
-    spans
+    if marques.curseur {
+        span = span.add_modifier(Modifier::REVERSED);
+    }
+    if marques.posee {
+        span = span.add_modifier(Modifier::UNDERLINED);
+    }
+    if marques.attenuee {
+        span = span.add_modifier(Modifier::DIM);
+    }
+    span
+}
+
+/// Des spans de tuiles séparés par un espace
+fn espacer(spans: impl IntoIterator<Item = Span<'static>>) -> Vec<Span<'static>> {
+    let mut resultat = Vec::new();
+    for (i, span) in spans.into_iter().enumerate() {
+        if i > 0 {
+            resultat.push(Span::raw(" "));
+        }
+        resultat.push(span);
+    }
+    resultat
 }
 
 /// Dessine l'écran de jeu complet
 pub fn dessiner(frame: &mut Frame, app: &App) {
     let vue = app.vue();
-    let mut main = vue.joueurs[vue.id_joueur].main.clone().unwrap_or_default();
-    trier_main(&mut main);
-    let lignes_main = lignes_de_tuiles(&main, frame.area().width.saturating_sub(2));
+    let edition = app.tour_humain();
+    let spans_main: Vec<Span> = app
+        .brouillon
+        .main
+        .iter()
+        .enumerate()
+        .map(|(i, tuile)| {
+            span_tuile_marquee(
+                tuile,
+                Marques {
+                    curseur: edition && app.curseur.zone == Zone::Main && app.curseur.colonne == i,
+                    selection: app.brouillon.est_selectionnee(tuile.id),
+                    ..Marques::default()
+                },
+            )
+        })
+        .collect();
+    let lignes_main = lignes_de_tuiles(spans_main, frame.area().width.saturating_sub(2));
     let [zone_joueurs, zone_centre, zone_main, zone_etat] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(5),
         Constraint::Length(lignes_main.len() as u16 + 2),
-        Constraint::Length(1),
+        // État + touches, qui passent sur deux lignes si le terminal est étroit
+        Constraint::Length(3),
     ])
     .areas(frame.area());
     let [zone_plateau, zone_journal] =
         Layout::horizontal([Constraint::Min(30), Constraint::Length(42)]).areas(zone_centre);
 
     dessiner_joueurs(frame, zone_joueurs, &vue);
-    dessiner_plateau(frame, zone_plateau, &vue);
+    dessiner_plateau(frame, zone_plateau, app);
     dessiner_journal(frame, zone_journal, &app.journal);
-    dessiner_main(frame, zone_main, main.len(), lignes_main);
-    frame.render_widget(ligne_etat(app), zone_etat);
+    let titre = format!(
+        " Votre main ({}) — tri par {} ",
+        app.brouillon.main.len(),
+        match app.brouillon.tri {
+            crate::brouillon::Tri::Couleur => "couleur",
+            crate::brouillon::Tri::Valeur => "valeur",
+        }
+    );
+    frame.render_widget(
+        Paragraph::new(lignes_main).block(Block::bordered().title(titre)),
+        zone_main,
+    );
+    frame.render_widget(
+        Paragraph::new(lignes_etat(app)).wrap(Wrap { trim: false }),
+        zone_etat,
+    );
 
     if let Some(fin) = app.fin_de_partie() {
         dessiner_fin(frame, &fin);
     }
 }
 
-/// Ligne du bas : erreur, message, état du tour, puis les touches utiles
-fn ligne_etat(app: &App) -> Line<'static> {
+/// Deux lignes en bas : l'état (erreur, message, à qui de jouer), puis les
+/// touches utiles
+fn lignes_etat(app: &App) -> Vec<Line<'static>> {
     let (etat, style) = if let Some(erreur) = &app.erreur_ia {
         (erreur.clone(), Style::new().red().bold())
     } else if let Some(message) = &app.message {
@@ -99,12 +154,16 @@ fn ligne_etat(app: &App) -> Line<'static> {
     let touches = if app.fin_de_partie().is_some() || app.erreur_ia.is_some() {
         "n nouvelle partie · q quitter"
     } else {
-        "p piocher · q quitter"
+        "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
+         v valider · p piocher · échap annuler · s tri · q quitter"
     };
-    Line::from(vec![
-        Span::styled(format!(" {etat}"), style),
-        Span::styled(format!("   {touches}"), Style::new().dark_gray()),
-    ])
+    vec![
+        Line::from(Span::styled(format!(" {etat}"), style)),
+        Line::from(Span::styled(
+            format!(" {touches}"),
+            Style::new().dark_gray(),
+        )),
+    ]
 }
 
 /// Le journal : les derniers coups, le plus récent en bas. Les entrées
@@ -211,53 +270,117 @@ fn dessiner_joueurs(frame: &mut Frame, zone: Rect, vue: &VuePartie) {
     );
 }
 
-/// Le plateau : une combinaison par ligne, numérotée
-fn dessiner_plateau(frame: &mut Frame, zone: Rect, vue: &VuePartie) {
-    let lignes: Vec<Line> = if vue.plateau.combinaisons.is_empty() {
-        vec![Line::from("Le plateau est vide.").style(Style::new().dark_gray().italic())]
-    } else {
-        vue.plateau
-            .combinaisons
-            .iter()
-            .enumerate()
-            .map(|(i, combinaison)| {
-                let mut spans = vec![Span::styled(
-                    format!("{:>2} │ ", i + 1),
-                    Style::new().dark_gray(),
-                )];
-                spans.extend(spans_tuiles(&combinaison.Tuiles));
-                Line::from(spans)
-            })
-            .collect()
-    };
+/// Le plateau du brouillon : une combinaison par ligne, numérotée. Les
+/// combinaisons nouvelles ou remaniées affichent leur validité ; pendant le
+/// tour de l'humain, une dernière ligne sert à créer une combinaison.
+fn dessiner_plateau(frame: &mut Frame, zone: Rect, app: &App) {
+    let brouillon = &app.brouillon;
+    let edition = app.tour_humain();
+    let curseur = (edition && app.curseur.zone == Zone::Plateau).then_some(app.curseur);
+
+    let mut lignes: Vec<Line> = brouillon
+        .combinaisons
+        .iter()
+        .enumerate()
+        .map(|(i, combinaison)| {
+            let verrouillee = brouillon.est_verrouillee(i);
+            let mut spans = vec![Span::styled(
+                format!("{:>2} │ ", i + 1),
+                Style::new().dark_gray(),
+            )];
+            spans.extend(espacer(combinaison.Tuiles.iter().enumerate().map(
+                |(j, tuile)| {
+                    span_tuile_marquee(
+                        tuile,
+                        Marques {
+                            curseur: curseur.is_some_and(|c| c.ligne == i && c.colonne == j),
+                            selection: brouillon.est_selectionnee(tuile.id),
+                            posee: brouillon.vient_de_la_main(tuile.id),
+                            attenuee: verrouillee,
+                        },
+                    )
+                },
+            )));
+            if brouillon.est_modifiee(i) {
+                spans.push(marque_validite(combinaison));
+            }
+            Line::from(spans)
+        })
+        .collect();
+
+    if edition {
+        let style = if curseur.is_some_and(|c| c.ligne >= brouillon.combinaisons.len()) {
+            Style::new().reversed()
+        } else {
+            Style::new().dark_gray()
+        };
+        lignes.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(" + nouvelle combinaison ", style),
+        ]));
+    } else if lignes.is_empty() {
+        lignes.push(Line::from("Le plateau est vide.").style(Style::new().dark_gray().italic()));
+    }
+
+    // Défilement : la ligne du curseur reste visible
+    let visibles = zone.height.saturating_sub(2) as usize;
+    let ligne_curseur = curseur.map_or(0, |c| c.ligne);
+    let debut = (ligne_curseur + 1).saturating_sub(visibles);
+
     frame.render_widget(
-        Paragraph::new(lignes).block(Block::bordered().title(" Plateau ")),
+        Paragraph::new(lignes)
+            .scroll((debut as u16, 0))
+            .block(Block::bordered().title(titre_plateau(brouillon, edition))),
         zone,
     );
 }
 
-/// Les tuiles réparties en lignes d'au plus `largeur` colonnes, sans jamais
-/// couper une tuile (« [ 8] » fait 4 colonnes, plus un espace entre deux).
-/// Toujours au moins une ligne, même vide.
-pub fn lignes_de_tuiles(tuiles: &[Tuile], largeur: u16) -> Vec<Line<'static>> {
+/// « ✓ 21 » en vert pour une combinaison valide, « ✗ » en rouge sinon
+fn marque_validite(combinaison: &Combinaison) -> Span<'static> {
+    if combinaison.est_valide() {
+        Span::styled(
+            format!("  ✓ {}", combinaison.points()),
+            Style::new().green(),
+        )
+    } else {
+        Span::styled("  ✗".to_string(), Style::new().red().bold())
+    }
+}
+
+/// Titre du plateau ; avant la pose initiale, le compteur des 30 points
+fn titre_plateau(brouillon: &Brouillon, edition: bool) -> Line<'static> {
+    if !edition || brouillon.a_fait_pose_initiale {
+        return Line::from(" Plateau ");
+    }
+    let points = brouillon.points_nouvelles();
+    let style = if points >= POINTS_POSE_INITIALE {
+        Style::new().green().bold()
+    } else {
+        Style::new().yellow()
+    };
+    Line::from(vec![
+        Span::raw(" Plateau — "),
+        Span::styled(
+            format!("pose initiale : {points} / {POINTS_POSE_INITIALE} pts"),
+            style,
+        ),
+        Span::raw(" "),
+    ])
+}
+
+/// Des spans de tuiles répartis en lignes d'au plus `largeur` colonnes,
+/// sans jamais couper une tuile (« [ 8] » fait 4 colonnes, plus un espace
+/// entre deux). Toujours au moins une ligne, même vide.
+pub fn lignes_de_tuiles(spans: Vec<Span<'static>>, largeur: u16) -> Vec<Line<'static>> {
     let par_ligne = ((largeur as usize + 1) / 5).max(1);
-    let mut lignes: Vec<Line> = tuiles
+    let mut lignes: Vec<Line> = spans
         .chunks(par_ligne)
-        .map(|morceau| Line::from(spans_tuiles(morceau)))
+        .map(|morceau| Line::from(espacer(morceau.iter().cloned())))
         .collect();
     if lignes.is_empty() {
         lignes.push(Line::default());
     }
     lignes
-}
-
-/// La main de l'humain, déjà triée et découpée en lignes
-fn dessiner_main(frame: &mut Frame, zone: Rect, taille: usize, lignes: Vec<Line<'static>>) {
-    let titre = format!(" Votre main ({taille}) ");
-    frame.render_widget(
-        Paragraph::new(lignes).block(Block::bordered().title(titre)),
-        zone,
-    );
 }
 
 #[cfg(test)]

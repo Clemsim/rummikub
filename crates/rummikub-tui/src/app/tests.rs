@@ -1,6 +1,27 @@
 use super::*;
 use rummikub_core::tuile::{Couleur, Tuile};
 
+fn std(id: u8, couleur: Couleur, valeur: u8) -> Tuile {
+    Tuile::nouvelle_standard(id, couleur, valeur)
+}
+
+/// App sur une partie à deux où la main de l'humain est imposée
+fn app_avec_main(main: Vec<Tuile>) -> App {
+    let mut partie =
+        Partie::nouvelle_avec_graine(vec!["Vous".to_string(), "Bot".to_string()], 1).unwrap();
+    partie.joueurs[0].main = main;
+    App::depuis_partie(
+        partie,
+        vec![Siege::Humain, Siege::Ia(Adversaire::Heuristique)],
+    )
+}
+
+fn actions(app: &mut App, liste: &[Action]) {
+    for action in liste {
+        app.appliquer(*action);
+    }
+}
+
 #[test]
 fn quit_action_sets_flag() {
     let mut app = App::nouvelle_avec_graine(42);
@@ -94,4 +115,126 @@ fn new_game_is_ignored_while_playing() {
     let main_avant = app.partie.joueurs[0].main.clone();
     app.appliquer(Action::NouvellePartie);
     assert_eq!(app.partie.joueurs[0].main, main_avant);
+}
+
+#[test]
+fn initial_meld_with_keyboard_actions() {
+    use Action::*;
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 10),
+        std(2, Couleur::Bleu, 10),
+        std(3, Couleur::Jaune, 10),
+        std(4, Couleur::Noir, 2),
+    ]);
+    // Main triée par couleur : 10R 10B 10J 2N ; on choisit les trois 10
+    actions(
+        &mut app,
+        &[
+            Selectionner,
+            Deplacer(Direction::Droite),
+            Selectionner,
+            Deplacer(Direction::Droite),
+            Selectionner,
+        ],
+    );
+    // Monter depuis la main mène à la ligne « nouvelle combinaison »
+    actions(&mut app, &[Deplacer(Direction::Haut), Deposer]);
+    assert_eq!(app.message, None);
+    assert_eq!(app.brouillon.combinaisons.len(), 1);
+    assert_eq!(app.curseur.zone, Zone::Plateau);
+
+    app.appliquer(Valider);
+    assert_eq!(app.message, None);
+    assert_eq!(app.partie.plateau.combinaisons.len(), 1);
+    assert!(app.partie.joueurs[0].a_fait_pose_initiale);
+    assert_eq!(app.partie.index_joueur_courant, 1);
+    assert_eq!(
+        app.journal.last().map(String::as_str),
+        Some("Vous posez 10 rouge, 10 bleu, 10 jaune (30 pts)")
+    );
+    // Le brouillon repart de la partie : plus rien de modifié
+    assert!(!app.brouillon.est_modifie());
+}
+
+#[test]
+fn refused_validation_keeps_draft_and_shows_reason() {
+    use Action::*;
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 3),
+        std(2, Couleur::Bleu, 3),
+        std(3, Couleur::Jaune, 3),
+    ]);
+    actions(
+        &mut app,
+        &[
+            Selectionner,
+            Deplacer(Direction::Droite),
+            Selectionner,
+            Deplacer(Direction::Droite),
+            Selectionner,
+            Deplacer(Direction::Haut),
+            Deposer,
+            Valider,
+        ],
+    );
+    assert_eq!(
+        app.message.as_deref(),
+        Some("Pose initiale : 9 points, il en faut au moins 30.")
+    );
+    assert!(app.brouillon.est_modifie());
+    assert_eq!(app.partie.index_joueur_courant, 0);
+    assert!(app.partie.plateau.combinaisons.is_empty());
+
+    // Piocher est refusé tant que le brouillon est modifié…
+    app.appliquer(Piocher);
+    assert!(app.message.as_deref().unwrap().contains("brouillon"));
+    // … et Échap remet tout à zéro
+    app.appliquer(Annuler);
+    assert!(!app.brouillon.est_modifie());
+    assert_eq!(app.brouillon.main.len(), 3);
+    app.appliquer(Piocher);
+    assert_eq!(app.message, None);
+    assert_eq!(app.partie.index_joueur_courant, 1);
+}
+
+#[test]
+fn escape_clears_selection_before_resetting_draft() {
+    let mut app = app_avec_main(vec![std(1, Couleur::Rouge, 3), std(2, Couleur::Bleu, 3)]);
+    app.appliquer(Action::Selectionner);
+    assert!(!app.brouillon.selection_vide());
+    app.appliquer(Action::Annuler);
+    assert!(app.brouillon.selection_vide());
+}
+
+#[test]
+fn cursor_stays_in_bounds() {
+    use Action::*;
+    let mut app = app_avec_main(vec![std(1, Couleur::Rouge, 3), std(2, Couleur::Bleu, 3)]);
+    actions(&mut app, &[Deplacer(Direction::Droite); 5]);
+    assert_eq!(app.curseur.colonne, 1);
+    actions(&mut app, &[Deplacer(Direction::Bas)]);
+    assert_eq!(app.curseur.zone, Zone::Main);
+    // Plateau vide : seule la ligne « nouvelle combinaison » existe
+    actions(&mut app, &[ChangerZone]);
+    assert_eq!(
+        app.curseur,
+        Curseur {
+            zone: Zone::Plateau,
+            ligne: 0,
+            colonne: 0
+        }
+    );
+    actions(
+        &mut app,
+        &[Deplacer(Direction::Haut), Deplacer(Direction::Bas)],
+    );
+    assert_eq!(app.curseur.zone, Zone::Main);
+}
+
+#[test]
+fn editing_is_refused_outside_human_turn() {
+    let mut app = App::nouvelle_avec_graine(42);
+    app.appliquer(Action::Piocher);
+    app.appliquer(Action::Selectionner);
+    assert_eq!(app.message.as_deref(), Some("Ce n'est pas votre tour."));
 }

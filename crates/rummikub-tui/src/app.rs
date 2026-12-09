@@ -1,9 +1,12 @@
 //! État de l'application et transitions : aucune I/O, testable directement.
 //! Seul le tour des IA passe par un thread (voir `adversaires::lancer_tour`),
-//! relevé sans blocage par `avancer`.
+//! relevé sans blocage par `avancer`. Le tour de l'humain s'édite dans un
+//! brouillon (voir `brouillon`), soumis d'un coup à la validation.
 
 use crate::adversaires::{self, Adversaire, TourJoue, nom_tuile};
+use crate::brouillon::{Brouillon, Cible, Soumission};
 use rummikub_core::partie::{Partie, VuePartie};
+use rummikub_core::tuile::Tuile;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Ce que l'utilisateur demande, indépendamment de la touche utilisée
@@ -14,6 +17,57 @@ pub enum Action {
     Piocher,
     /// Relance une partie avec les mêmes joueurs (depuis l'écran de fin)
     NouvellePartie,
+    /// Déplace le curseur
+    Deplacer(Direction),
+    /// Passe du plateau à la main et inversement
+    ChangerZone,
+    /// Sélectionne ou désélectionne la tuile sous le curseur
+    Selectionner,
+    /// Dépose la sélection là où se trouve le curseur
+    Deposer,
+    /// Coupe la combinaison sous le curseur, avant la tuile pointée
+    Couper,
+    /// Valide le tour : soumet le brouillon au core
+    Valider,
+    /// Vide la sélection, ou à défaut remet le brouillon à zéro
+    Annuler,
+    /// Change l'ordre de tri de la main
+    Trier,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Haut,
+    Bas,
+    Gauche,
+    Droite,
+}
+
+/// Zone où se trouve le curseur
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    Plateau,
+    Main,
+}
+
+/// Position du curseur. Sur le plateau, `ligne` désigne une combinaison ;
+/// la ligne qui suit la dernière est « nouvelle combinaison ». Dans la
+/// main, seule `colonne` compte (index dans la main triée).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Curseur {
+    pub zone: Zone,
+    pub ligne: usize,
+    pub colonne: usize,
+}
+
+impl Default for Curseur {
+    fn default() -> Self {
+        Self {
+            zone: Zone::Main,
+            ligne: 0,
+            colonne: 0,
+        }
+    }
 }
 
 /// Qui occupe une place à la table. Plusieurs humains sur le même terminal
@@ -59,6 +113,10 @@ pub struct App {
     pub message: Option<String>,
     /// Une erreur d'IA arrête la partie : on l'affiche plutôt que de relancer
     pub erreur_ia: Option<String>,
+    /// Le tour de l'humain en cours d'édition ; resynchronisé avec la
+    /// partie après chaque tour
+    pub brouillon: Brouillon,
+    pub curseur: Curseur,
     /// Tour d'IA en cours de calcul dans un thread
     calcul: Option<CalculIa>,
 }
@@ -96,6 +154,12 @@ impl App {
             .iter()
             .position(|siege| *siege == Siege::Humain)
             .expect("un siège humain est requis");
+        let brouillon = Brouillon::depuis_vue(
+            &partie
+                .vue_pour(id_humain)
+                .expect("le siège humain est dans la partie"),
+            Default::default(),
+        );
         Self {
             partie,
             sieges,
@@ -104,6 +168,8 @@ impl App {
             journal: Vec::new(),
             message: None,
             erreur_ia: None,
+            brouillon,
+            curseur: Curseur::default(),
             calcul: None,
         }
     }
@@ -155,11 +221,204 @@ impl App {
     }
 
     pub fn appliquer(&mut self, action: Action) {
-        match action {
-            Action::Quitter => self.quitter = true,
+        // Un message ne survit pas à l'action suivante
+        self.message = None;
+        let resultat = match action {
+            Action::Quitter => {
+                self.quitter = true;
+                Ok(())
+            }
             Action::Piocher => self.piocher(),
-            Action::NouvellePartie => self.nouvelle_partie(),
+            Action::NouvellePartie => {
+                self.nouvelle_partie();
+                Ok(())
+            }
+            Action::Deplacer(direction) => {
+                self.deplacer(direction);
+                Ok(())
+            }
+            Action::ChangerZone => {
+                self.curseur.zone = match self.curseur.zone {
+                    Zone::Plateau => Zone::Main,
+                    Zone::Main => Zone::Plateau,
+                };
+                self.borner_curseur();
+                Ok(())
+            }
+            Action::Selectionner => self.selectionner(),
+            Action::Deposer => self.deposer(),
+            Action::Couper => self.couper(),
+            Action::Valider => self.valider(),
+            Action::Annuler => {
+                if self.brouillon.selection_vide() {
+                    self.synchroniser_brouillon();
+                } else {
+                    self.brouillon.vider_selection();
+                }
+                Ok(())
+            }
+            Action::Trier => {
+                self.brouillon.trier(self.brouillon.tri.suivant());
+                Ok(())
+            }
+        };
+        if let Err(message) = resultat {
+            self.message = Some(message);
         }
+    }
+
+    /// Nombre de lignes du plateau pour le curseur : les combinaisons plus
+    /// la ligne « nouvelle combinaison »
+    fn lignes_plateau(&self) -> usize {
+        self.brouillon.combinaisons.len() + 1
+    }
+
+    /// Nombre de positions sur la ligne courante du curseur
+    fn largeur_ligne(&self) -> usize {
+        match self.curseur.zone {
+            Zone::Main => self.brouillon.main.len(),
+            Zone::Plateau => self
+                .brouillon
+                .combinaisons
+                .get(self.curseur.ligne)
+                .map_or(0, |combinaison| combinaison.Tuiles.len()),
+        }
+    }
+
+    /// Ramène le curseur dans les bornes après un changement du brouillon
+    fn borner_curseur(&mut self) {
+        self.curseur.ligne = self.curseur.ligne.min(self.lignes_plateau() - 1);
+        self.curseur.colonne = self
+            .curseur
+            .colonne
+            .min(self.largeur_ligne().saturating_sub(1));
+    }
+
+    /// Flèches : gauche/droite le long d'une ligne, haut/bas entre les
+    /// combinaisons ; descendre sous la dernière ligne du plateau mène à la
+    /// main, monter depuis la main mène au plateau.
+    fn deplacer(&mut self, direction: Direction) {
+        let curseur = &mut self.curseur;
+        match (direction, curseur.zone) {
+            (Direction::Gauche, _) => curseur.colonne = curseur.colonne.saturating_sub(1),
+            (Direction::Droite, _) => curseur.colonne += 1,
+            (Direction::Haut, Zone::Plateau) => curseur.ligne = curseur.ligne.saturating_sub(1),
+            (Direction::Haut, Zone::Main) => {
+                curseur.zone = Zone::Plateau;
+                curseur.ligne = usize::MAX;
+            }
+            (Direction::Bas, Zone::Plateau) => {
+                if curseur.ligne >= self.brouillon.combinaisons.len() {
+                    curseur.zone = Zone::Main;
+                } else {
+                    curseur.ligne += 1;
+                }
+            }
+            (Direction::Bas, Zone::Main) => {}
+        }
+        self.borner_curseur();
+    }
+
+    /// La tuile sous le curseur, s'il y en a une
+    pub fn tuile_sous_curseur(&self) -> Option<Tuile> {
+        match self.curseur.zone {
+            Zone::Main => self.brouillon.main.get(self.curseur.colonne).copied(),
+            Zone::Plateau => self
+                .brouillon
+                .combinaisons
+                .get(self.curseur.ligne)
+                .and_then(|combinaison| combinaison.Tuiles.get(self.curseur.colonne))
+                .copied(),
+        }
+    }
+
+    fn verifier_tour_humain(&self) -> Result<(), String> {
+        if self.tour_humain() {
+            Ok(())
+        } else {
+            Err("Ce n'est pas votre tour.".to_string())
+        }
+    }
+
+    fn selectionner(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        let tuile = self
+            .tuile_sous_curseur()
+            .ok_or("Placez le curseur sur une tuile.")?;
+        self.brouillon.basculer_selection(tuile.id)
+    }
+
+    /// Dépose la sélection : dans la combinaison sous le curseur, dans une
+    /// nouvelle combinaison (ligne « nouvelle »), ou dans la main
+    fn deposer(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        let cible = match self.curseur.zone {
+            Zone::Main => Cible::Main,
+            Zone::Plateau if self.curseur.ligne >= self.brouillon.combinaisons.len() => {
+                Cible::Nouvelle
+            }
+            Zone::Plateau => Cible::Combinaison(self.curseur.ligne),
+        };
+        if let Some(index) = self.brouillon.deposer(cible)? {
+            // Le curseur suit les tuiles déposées
+            self.curseur.ligne = index;
+        }
+        self.borner_curseur();
+        Ok(())
+    }
+
+    fn couper(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        if self.curseur.zone != Zone::Plateau {
+            return Err("Placez le curseur sur une combinaison du plateau.".to_string());
+        }
+        self.brouillon
+            .couper(self.curseur.ligne, self.curseur.colonne)?;
+        self.curseur.ligne += 1;
+        self.curseur.colonne = 0;
+        Ok(())
+    }
+
+    /// Soumet le brouillon au core en un seul tour : pose (avant la pose
+    /// initiale) ou nouvel état du plateau, puis fin de tour. Un refus du
+    /// core laisse le brouillon intact pour corriger.
+    fn valider(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        let soumission = self.brouillon.soumission()?;
+        let posees = self.brouillon.tuiles_posees();
+
+        self.partie.ouvrir_tour();
+        let resultat = match soumission {
+            Soumission::Poser(combinaisons) => self.partie.poser_combinaisons(combinaisons),
+            Soumission::Plateau(combinaisons) => {
+                self.partie.soumettre_plateau(combinaisons).map(|()| 0)
+            }
+        }
+        .and_then(|points| self.partie.terminer_tour().map(|()| points));
+
+        match resultat {
+            Ok(points) => {
+                let liste: Vec<String> = posees.iter().map(nom_tuile).collect();
+                self.journal.push(if points > 0 {
+                    format!("Vous posez {} ({points} pts)", liste.join(", "))
+                } else {
+                    format!("Vous jouez {}", liste.join(", "))
+                });
+                self.synchroniser_brouillon();
+                Ok(())
+            }
+            Err(erreur) => {
+                self.partie.annuler_tour();
+                Err(erreur)
+            }
+        }
+    }
+
+    /// Repart d'un brouillon identique à la partie (après un tour, ou pour
+    /// annuler les modifications)
+    fn synchroniser_brouillon(&mut self) {
+        self.brouillon = Brouillon::depuis_vue(&self.vue(), self.brouillon.tri);
+        self.borner_curseur();
     }
 
     /// À appeler régulièrement par la boucle principale : relève le tour
@@ -209,6 +468,7 @@ impl App {
             Ok(tour) => {
                 self.partie = tour.partie;
                 self.journal.extend(tour.journal);
+                self.synchroniser_brouillon();
             }
             Err(erreur) => {
                 let nom = self.nom_joueur_courant().to_string();
@@ -217,24 +477,30 @@ impl App {
         }
     }
 
-    /// L'humain pioche (ou passe si la pioche est vide) : son tour se termine
-    fn piocher(&mut self) {
-        if !self.tour_humain() {
-            self.message = Some("Ce n'est pas votre tour.".to_string());
-            return;
+    /// L'humain pioche (ou passe si la pioche est vide) : son tour se
+    /// termine. Refusé si le brouillon contient des modifications, pour ne
+    /// pas les perdre sans le vouloir.
+    fn piocher(&mut self) -> Result<(), String> {
+        self.verifier_tour_humain()?;
+        if self.brouillon.est_modifie() {
+            return Err(
+                "Votre brouillon contient des modifications : validez (v) ou annulez (échap)."
+                    .to_string(),
+            );
         }
         self.partie.ouvrir_tour();
         match self.partie.piocher() {
             Ok(tuile) => {
-                self.message = None;
                 self.journal.push(match tuile {
                     Some(tuile) => format!("Vous piochez {}", nom_tuile(&tuile)),
                     None => "Vous passez (pioche vide)".to_string(),
                 });
+                self.synchroniser_brouillon();
+                Ok(())
             }
             Err(erreur) => {
                 self.partie.annuler_tour();
-                self.message = Some(erreur);
+                Err(erreur)
             }
         }
     }

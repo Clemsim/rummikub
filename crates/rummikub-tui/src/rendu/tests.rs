@@ -54,14 +54,6 @@ fn tile_spans_show_value_and_joker() {
 }
 
 #[test]
-fn hand_is_sorted_by_color_then_value_jokers_last() {
-    let mut main = partie_imposee().joueurs[0].main.clone();
-    trier_main(&mut main);
-    let ids: Vec<u8> = main.iter().map(|t| t.id).collect();
-    assert_eq!(ids, vec![1, 10, 52]);
-}
-
-#[test]
 fn screen_shows_own_hand_and_opponent_count_only() {
     let app = App::depuis_partie(partie_imposee(), sieges());
     let ecran = rendre(&app, 80, 20);
@@ -70,7 +62,8 @@ fn screen_shows_own_hand_and_opponent_count_only() {
     assert!(ecran.contains("Bot (5)"));
     // La main adverse (des 13) n'apparaît nulle part
     assert!(!ecran.contains("[13]"));
-    assert!(ecran.contains("Le plateau est vide."));
+    // Pendant le tour de l'humain, le plateau vide propose d'y créer une combinaison
+    assert!(ecran.contains("+ nouvelle combinaison"));
 }
 
 #[test]
@@ -120,14 +113,47 @@ fn long_journal_entries_wrap_with_indent() {
 
 #[test]
 fn hand_lines_never_split_a_tile() {
-    let tuiles = vec![Tuile::nouvelle_standard(0, Couleur::Rouge, 8); 7];
+    let spans = |n| vec![span_tuile(&Tuile::nouvelle_standard(0, Couleur::Rouge, 8)); n];
     // 14 colonnes tiennent exactement 3 tuiles : 4 + 1 + 4 + 1 + 4
-    let lignes = lignes_de_tuiles(&tuiles, 14);
+    let lignes = lignes_de_tuiles(spans(7), 14);
     assert_eq!(lignes.len(), 3);
     assert_eq!(lignes[0].to_string(), "[ 8] [ 8] [ 8]");
     assert_eq!(lignes[2].to_string(), "[ 8]");
     // Une colonne de moins : plus que 2 tuiles par ligne
-    assert_eq!(lignes_de_tuiles(&tuiles, 13).len(), 4);
+    assert_eq!(lignes_de_tuiles(spans(7), 13).len(), 4);
     // Main vide : une ligne vide, la zone garde sa hauteur minimale
-    assert_eq!(lignes_de_tuiles(&[], 14).len(), 1);
+    assert_eq!(lignes_de_tuiles(spans(0), 14).len(), 1);
+}
+
+#[test]
+fn draft_shows_new_meld_row_initial_counter_and_validity() {
+    let mut partie = partie_imposee();
+    partie.joueurs[0].main = vec![
+        Tuile::nouvelle_standard(1, Couleur::Rouge, 10),
+        Tuile::nouvelle_standard(2, Couleur::Bleu, 10),
+        Tuile::nouvelle_standard(3, Couleur::Jaune, 10),
+        Tuile::nouvelle_standard(4, Couleur::Noir, 2),
+    ];
+    let mut app = App::depuis_partie(partie, sieges());
+    let ecran = rendre(&app, 100, 20);
+    assert!(ecran.contains("+ nouvelle combinaison"));
+    assert!(ecran.contains("pose initiale : 0 / 30 pts"));
+
+    // Trois 10 dans une nouvelle combinaison : valide, 30 points
+    for id in [1, 2, 3] {
+        app.brouillon.basculer_selection(id).unwrap();
+    }
+    app.brouillon
+        .deposer(crate::brouillon::Cible::Nouvelle)
+        .unwrap();
+    let ecran = rendre(&app, 100, 20);
+    assert!(ecran.contains(" 1 │ [10] [10] [10]  ✓ 30"), "{ecran}");
+    assert!(ecran.contains("pose initiale : 30 / 30 pts"));
+
+    // Une combinaison invalide est marquée
+    app.brouillon.basculer_selection(4).unwrap();
+    app.brouillon
+        .deposer(crate::brouillon::Cible::Nouvelle)
+        .unwrap();
+    assert!(rendre(&app, 100, 20).contains(" 2 │ [ 2]  ✗"));
 }

@@ -11,5 +11,6 @@
 
 pub mod adversaires;
 pub mod app;
+pub mod brouillon;
 pub mod entrees;
 pub mod rendu;
