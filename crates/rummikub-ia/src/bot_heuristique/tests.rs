@@ -49,3 +49,32 @@ fn test_pioche_quand_aucune_pose_n_est_possible() {
     assert_eq!(partie.pioche.len(), pioche_avant - 1);
     assert_eq!(partie.index_joueur_courant, 1);
 }
+
+#[test]
+fn test_jouer_tour_observe_rapporte_chaque_coup() {
+    let mut partie = partie_deux_joueurs();
+    partie.joueurs[0].main = vec![
+        standard(1, Couleur::Rouge, 10),
+        standard(2, Couleur::Bleu, 10),
+        standard(3, Couleur::Jaune, 10),
+        standard(4, Couleur::Noir, 2),
+    ];
+    let mut coups = Vec::new();
+    jouer_tour_observe(&mut partie, |coup, points| {
+        coups.push((coup.clone(), points))
+    })
+    .unwrap();
+
+    assert_eq!(coups.len(), 2);
+    assert!(matches!(coups[0], (Coup::Poser(_), 30)));
+    assert_eq!(coups[1], (Coup::Terminer, 0));
+
+    // Sans pose possible : une seule observation, la pioche
+    let mut coups = Vec::new();
+    partie.joueurs[1].main = vec![standard(5, Couleur::Rouge, 1)];
+    jouer_tour_observe(&mut partie, |coup, points| {
+        coups.push((coup.clone(), points))
+    })
+    .unwrap();
+    assert_eq!(coups, vec![(Coup::Piocher, 0)]);
+}

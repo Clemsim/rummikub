@@ -22,8 +22,13 @@ fn meld_description_lists_tiles_and_points() {
         Tuile::nouvelle_standard(2, Couleur::Bleu, 12),
     ])]);
     assert_eq!(
-        decrire_coup("Bot", &coup, 33),
-        "Bot pose 10 bleu, 11 bleu, 12 bleu (33 pts)"
+        decrire_coup("Bot", &coup, 33, false).as_deref(),
+        Some("Bot pose 10 bleu, 11 bleu, 12 bleu (33 pts)")
+    );
+    assert_eq!(decrire_coup("Bot", &Coup::Terminer, 0, false), None);
+    assert_eq!(
+        decrire_coup("Bot", &Coup::Piocher, 0, true).as_deref(),
+        Some("Bot passe (pioche vide)")
     );
 }
 
