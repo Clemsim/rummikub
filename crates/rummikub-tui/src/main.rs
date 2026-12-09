@@ -15,7 +15,10 @@ fn main() -> io::Result<()> {
 }
 
 fn boucle(terminal: &mut DefaultTerminal) -> io::Result<()> {
-    let mut app = App::nouvelle();
+    // Option provisoire en ligne de commande, en attendant l'écran de
+    // configuration : --suggestions active l'aide (?)
+    let suggestions = std::env::args().any(|argument| argument == "--suggestions");
+    let mut app = App::nouvelle().avec_suggestions(suggestions);
     while !app.quitter {
         app.avancer();
         terminal.draw(|frame| dessiner(frame, &app))?;

@@ -5,6 +5,7 @@
 
 use crate::adversaires::{self, Adversaire, TourJoue, nom_tuile};
 use crate::brouillon::{Brouillon, Cible, Soumission};
+use rummikub_core::combinaison::Combinaison;
 use rummikub_core::coups::{Coup, coups_possibles};
 use rummikub_core::partie::{Partie, VuePartie};
 use rummikub_core::tuile::Tuile;
@@ -54,27 +55,78 @@ pub enum Zone {
 }
 
 /// Le panneau des suggestions : les poses et manipulations énumérées par
-/// le core depuis l'état du début de tour, et celle qui est choisie
+/// le core, et celle qui est choisie
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suggestions {
     pub coups: Vec<Coup>,
     pub index: usize,
+    /// Calculées depuis le brouillon (elles s'y ajoutent), ou depuis l'état
+    /// du début de tour (elles le remplacent)
+    pub depuis_brouillon: bool,
+    /// Le plateau de référence : une manipulation est affichée par les
+    /// combinaisons qu'elle change par rapport à lui
+    pub plateau_base: Vec<Combinaison>,
 }
 
-/// Les suggestions pour le joueur courant : les poses et manipulations de
-/// `coups_possibles` (déjà triées, poses les plus rentables d'abord), sans
-/// doublon visuel — deux exemplaires d'une même tuile donnent le même coup.
+/// Les suggestions pour le joueur courant (l'humain, tour non encore
+/// ouvert côté partie), calculées par `coups_possibles` sur une copie :
+/// - brouillon intact, ou invalide : depuis l'état du début de tour ;
+/// - brouillon valide : depuis le brouillon déjà joué, pour enchaîner
+///   plusieurs suggestions dans le même tour (comme les IA enchaînent
+///   leurs coups). Avant la pose initiale, seules des poses complémentaires
+///   sont proposées : le plateau reste intouchable pendant ce tour.
+///
 /// N'utilise que la main du joueur courant et le plateau : rien de caché.
-pub fn suggestions_pour(partie: &Partie) -> Vec<Coup> {
+/// Les doublons visuels (deux exemplaires d'une même tuile) sont fusionnés.
+pub fn calculer_suggestions(partie: &Partie, brouillon: &Brouillon) -> Suggestions {
     let mut copie = partie.clone();
-    copie.ouvrir_tour();
+    let id = copie.index_joueur_courant;
+    let brouillon_valide = brouillon.est_modifie()
+        && brouillon
+            .combinaisons
+            .iter()
+            .all(|combinaison| combinaison.est_valide());
+    let mut depuis_brouillon = false;
+
+    if brouillon_valide && !brouillon.a_fait_pose_initiale {
+        // Simulation : la main restante peut poser librement, les poses
+        // s'ajoutent à celles du brouillon pour atteindre les 30 points
+        copie.plateau.combinaisons = brouillon.combinaisons.clone();
+        copie.joueurs[id].main = brouillon.main.clone();
+        copie.joueurs[id].a_fait_pose_initiale = true;
+        copie.ouvrir_tour();
+        depuis_brouillon = true;
+    } else {
+        copie.ouvrir_tour();
+        if brouillon_valide {
+            depuis_brouillon = copie
+                .soumettre_plateau(brouillon.combinaisons.clone())
+                .is_ok();
+            if !depuis_brouillon {
+                copie = partie.clone();
+                copie.ouvrir_tour();
+            }
+        }
+    }
+
+    let poses_seulement = !brouillon.a_fait_pose_initiale;
     let mut vus = std::collections::HashSet::new();
-    coups_possibles(&copie)
+    let coups = coups_possibles(&copie)
         .unwrap_or_default()
         .into_iter()
-        .filter(|coup| matches!(coup, Coup::Poser(_) | Coup::Manipuler(_)))
+        .filter(|coup| match coup {
+            Coup::Poser(_) => true,
+            Coup::Manipuler(_) => !poses_seulement,
+            Coup::Terminer | Coup::Piocher => false,
+        })
         .filter(|coup| vus.insert(signature(coup)))
-        .collect()
+        .collect();
+    Suggestions {
+        coups,
+        index: 0,
+        depuis_brouillon,
+        plateau_base: copie.plateau.combinaisons,
+    }
 }
 
 /// Ce qui distingue visuellement un coup : les (couleur, valeur) de chaque
@@ -162,6 +214,9 @@ pub struct App {
     /// partie après chaque tour
     pub brouillon: Brouillon,
     pub curseur: Curseur,
+    /// Les suggestions sont-elles permises ? (option de la partie,
+    /// désactivée par défaut : c'est une aide)
+    pub suggestions_actives: bool,
     /// Panneau des suggestions, s'il est ouvert
     pub suggestions: Option<Suggestions>,
     /// Tour d'IA en cours de calcul dans un thread
@@ -217,9 +272,16 @@ impl App {
             erreur_ia: None,
             brouillon,
             curseur: Curseur::default(),
+            suggestions_actives: false,
             suggestions: None,
             calcul: None,
         }
+    }
+
+    /// Active ou désactive l'option des suggestions
+    pub fn avec_suggestions(mut self, actives: bool) -> Self {
+        self.suggestions_actives = actives;
+        self
     }
 
     /// La partie telle que l'humain a le droit de la voir
@@ -321,15 +383,18 @@ impl App {
     }
 
     fn ouvrir_suggestions(&mut self) -> Result<(), String> {
+        if !self.suggestions_actives {
+            return Err("Les suggestions sont désactivées pour cette partie.".to_string());
+        }
         self.verifier_tour_humain()?;
-        let coups = suggestions_pour(&self.partie);
-        if coups.is_empty() {
+        let suggestions = calculer_suggestions(&self.partie, &self.brouillon);
+        if suggestions.coups.is_empty() {
             return Err(
                 "Aucune suggestion : piochez (p), ou cherchez un remaniement vous-même."
                     .to_string(),
             );
         }
-        self.suggestions = Some(Suggestions { coups, index: 0 });
+        self.suggestions = Some(suggestions);
         Ok(())
     }
 
@@ -348,10 +413,13 @@ impl App {
             }
             Action::Deposer => {
                 let coup = suggestions.coups[suggestions.index].clone();
+                let depuis_brouillon = suggestions.depuis_brouillon;
                 self.suggestions = None;
-                // La suggestion part de l'état du début de tour : elle
-                // remplace le brouillon
-                self.synchroniser_brouillon();
+                // Calculée depuis le début de tour, la suggestion remplace le
+                // brouillon ; calculée depuis le brouillon, elle s'y ajoute
+                if !depuis_brouillon {
+                    self.synchroniser_brouillon();
+                }
                 match self.brouillon.appliquer_coup(&coup) {
                     Ok(()) => {
                         self.curseur = Curseur {
@@ -359,8 +427,10 @@ impl App {
                             ligne: self.brouillon.combinaisons.len().saturating_sub(1),
                             colonne: 0,
                         };
-                        self.message =
-                            Some("Suggestion appliquée : ajustez-la ou validez (v).".to_string());
+                        self.message = Some(
+                            "Suggestion appliquée : ajustez-la, enchaînez (?) ou validez (v)."
+                                .to_string(),
+                        );
                     }
                     Err(erreur) => self.message = Some(erreur),
                 }
@@ -617,7 +687,9 @@ impl App {
         }
         let noms = self.partie.joueurs.iter().map(|j| j.nom.clone()).collect();
         let partie = Partie::nouvelle(noms).expect("même configuration que la partie précédente");
-        *self = Self::depuis_partie(partie, std::mem::take(&mut self.sieges));
+        let suggestions_actives = self.suggestions_actives;
+        *self = Self::depuis_partie(partie, std::mem::take(&mut self.sieges))
+            .avec_suggestions(suggestions_actives);
     }
 }
 

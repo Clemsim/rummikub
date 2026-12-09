@@ -141,14 +141,14 @@ pub fn dessiner(frame: &mut Frame, app: &App) {
 /// Une suggestion sur une ligne : « Poser » et les combinaisons avec leurs
 /// points, ou « Compléter » et les combinaisons modifiées du plateau (les
 /// tuiles venues de la main soulignées)
-fn ligne_suggestion(app: &App, coup: &Coup) -> Line<'static> {
+fn ligne_suggestion(app: &App, suggestions: &Suggestions, coup: &Coup) -> Line<'static> {
     let (verbe, combinaisons): (&str, Vec<&Combinaison>) = match coup {
         Coup::Poser(combinaisons) => ("Poser     ", combinaisons.iter().collect()),
         Coup::Manipuler(plateau) => (
             "Compléter ",
             plateau
                 .iter()
-                .filter(|combinaison| !app.partie.plateau.combinaisons.contains(combinaison))
+                .filter(|combinaison| !suggestions.plateau_base.contains(combinaison))
                 .collect(),
         ),
         Coup::Terminer | Coup::Piocher => ("", Vec::new()),
@@ -203,7 +203,7 @@ fn dessiner_suggestions(frame: &mut Frame, app: &App, suggestions: &Suggestions)
         .skip(debut)
         .take(visibles)
         .map(|(i, coup)| {
-            let ligne = ligne_suggestion(app, coup);
+            let ligne = ligne_suggestion(app, suggestions, coup);
             if i == suggestions.index {
                 ligne.patch_style(Style::new().add_modifier(Modifier::REVERSED))
             } else {
@@ -217,13 +217,13 @@ fn dessiner_suggestions(frame: &mut Frame, app: &App, suggestions: &Suggestions)
             .style(Style::new().dark_gray()),
     );
 
-    let titre = if app.brouillon.est_modifie() {
-        format!(
-            " Suggestions ({}) — remplacent votre brouillon ",
-            suggestions.coups.len()
-        )
+    let nombre = suggestions.coups.len();
+    let titre = if suggestions.depuis_brouillon {
+        format!(" Suggestions ({nombre}) — s'ajoutent à votre brouillon ")
+    } else if app.brouillon.est_modifie() {
+        format!(" Suggestions ({nombre}) — brouillon invalide : elles le remplacent ")
     } else {
-        format!(" Suggestions ({}) ", suggestions.coups.len())
+        format!(" Suggestions ({nombre}) ")
     };
     frame.render_widget(Clear, zone);
     frame.render_widget(
@@ -250,10 +250,17 @@ fn lignes_etat(app: &App) -> Vec<Line<'static>> {
         )
     };
     let touches = if app.fin_de_partie().is_some() || app.erreur_ia.is_some() {
-        "n nouvelle partie · q quitter"
+        "n nouvelle partie · q quitter".to_string()
     } else {
-        "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
-         v valider · p piocher · échap annuler · s tri · ? suggestions · q quitter"
+        format!(
+            "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
+             v valider · p piocher · échap annuler · s tri{} · q quitter",
+            if app.suggestions_actives {
+                " · ? suggestions"
+            } else {
+                ""
+            }
+        )
     };
     vec![
         Line::from(Span::styled(format!(" {etat}"), style)),

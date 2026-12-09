@@ -1,4 +1,5 @@
 use super::*;
+use crate::brouillon::Cible;
 use rummikub_core::tuile::{Couleur, Tuile};
 
 fn std(id: u8, couleur: Couleur, valeur: u8) -> Tuile {
@@ -14,6 +15,7 @@ fn app_avec_main(main: Vec<Tuile>) -> App {
         partie,
         vec![Siege::Humain, Siege::Ia(Adversaire::Heuristique)],
     )
+    .avec_suggestions(true)
 }
 
 fn actions(app: &mut App, liste: &[Action]) {
@@ -327,5 +329,82 @@ fn duplicate_tiles_do_not_duplicate_suggestions() {
             std(11, Couleur::Jaune, 7),
             std(12, Couleur::Noir, 7),
         ]));
-    assert_eq!(suggestions_pour(&partie).len(), 1);
+    let app = App::depuis_partie(
+        partie,
+        vec![Siege::Humain, Siege::Ia(Adversaire::Heuristique)],
+    );
+    assert_eq!(
+        calculer_suggestions(&app.partie, &app.brouillon)
+            .coups
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn suggestions_are_disabled_by_default() {
+    let mut app = App::nouvelle_avec_graine(42);
+    assert!(!app.suggestions_actives);
+    app.appliquer(Action::Suggestions);
+    assert!(app.suggestions.is_none());
+    assert_eq!(
+        app.message.as_deref(),
+        Some("Les suggestions sont désactivées pour cette partie.")
+    );
+}
+
+#[test]
+fn suggestions_chain_from_a_valid_draft_before_initial_meld() {
+    use Action::*;
+    // Deux suites de 6 + 7 + 8 = 21 points : aucune ne suffit seule, la
+    // paire fait 42. Le brouillon contient la première, la suggestion
+    // complète avec la seconde.
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 6),
+        std(2, Couleur::Rouge, 7),
+        std(3, Couleur::Rouge, 8),
+        std(4, Couleur::Bleu, 6),
+        std(5, Couleur::Bleu, 7),
+        std(6, Couleur::Bleu, 8),
+    ]);
+    for id in [1, 2, 3] {
+        app.brouillon.basculer_selection(id).unwrap();
+    }
+    app.brouillon.deposer(Cible::Nouvelle).unwrap();
+
+    app.appliquer(Suggestions);
+    let panneau = app.suggestions.as_ref().unwrap();
+    assert!(panneau.depuis_brouillon);
+    assert!(
+        panneau
+            .coups
+            .iter()
+            .all(|coup| matches!(coup, Coup::Poser(_)))
+    );
+
+    app.appliquer(Deposer);
+    assert_eq!(
+        app.brouillon.combinaisons.len(),
+        2,
+        "la suggestion s'ajoute"
+    );
+    assert_eq!(app.brouillon.points_nouvelles(), 42);
+    app.appliquer(Valider);
+    assert_eq!(app.message, None);
+    assert_eq!(app.partie.plateau.combinaisons.len(), 2);
+}
+
+#[test]
+fn invalid_draft_suggestions_restart_from_turn_start() {
+    use Action::*;
+    let mut app = app_avec_main(vec![
+        std(1, Couleur::Rouge, 10),
+        std(2, Couleur::Bleu, 10),
+        std(3, Couleur::Jaune, 10),
+        std(4, Couleur::Noir, 2),
+    ]);
+    app.brouillon.basculer_selection(4).unwrap();
+    app.brouillon.deposer(Cible::Nouvelle).unwrap();
+    app.appliquer(Suggestions);
+    assert!(!app.suggestions.as_ref().unwrap().depuis_brouillon);
 }

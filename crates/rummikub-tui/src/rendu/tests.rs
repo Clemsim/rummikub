@@ -166,7 +166,7 @@ fn suggestions_panel_lists_moves_with_points() {
         Tuile::nouvelle_standard(2, Couleur::Bleu, 10),
         Tuile::nouvelle_standard(3, Couleur::Jaune, 10),
     ];
-    let mut app = App::depuis_partie(partie, sieges());
+    let mut app = App::depuis_partie(partie, sieges()).avec_suggestions(true);
     app.appliquer(crate::app::Action::Suggestions);
     let ecran = rendre(&app, 100, 24);
     assert!(ecran.contains("Suggestions (1)"), "{ecran}");
@@ -175,4 +175,12 @@ fn suggestions_panel_lists_moves_with_points() {
         "{ecran}"
     );
     assert!(ecran.contains("entrée appliquer au brouillon"));
+}
+
+#[test]
+fn suggestion_key_is_listed_only_when_enabled() {
+    let app = App::depuis_partie(partie_imposee(), sieges());
+    assert!(!rendre(&app, 160, 20).contains("? suggestions"));
+    let app = App::depuis_partie(partie_imposee(), sieges()).avec_suggestions(true);
+    assert!(rendre(&app, 160, 20).contains("? suggestions"));
 }
