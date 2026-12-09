@@ -6026,6 +6026,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rummikub-tui"
+version = "0.1.0"
+dependencies = [
+ "ratatui",
+ "rummikub-core",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
