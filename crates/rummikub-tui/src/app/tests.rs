@@ -408,3 +408,46 @@ fn invalid_draft_suggestions_restart_from_turn_start() {
     app.appliquer(Suggestions);
     assert!(!app.suggestions.as_ref().unwrap().depuis_brouillon);
 }
+
+#[test]
+fn app_from_config_seats_players_in_order() {
+    use crate::config::{ConfigAdversaire, TypeAdversaire};
+    let config = Config {
+        nom_humain: "Clem".to_string(),
+        adversaires: vec![
+            ConfigAdversaire {
+                type_adversaire: TypeAdversaire::Ismcts,
+                simulations: 100,
+                nom: "Iris".to_string(),
+            },
+            ConfigAdversaire {
+                type_adversaire: TypeAdversaire::Heuristique,
+                simulations: 300,
+                nom: String::new(),
+            },
+        ],
+        graine: "7".to_string(),
+        suggestions: true,
+    };
+    let app = App::depuis_config(&config).unwrap();
+    let noms: Vec<&str> = app.partie.joueurs.iter().map(|j| j.nom.as_str()).collect();
+    assert_eq!(noms, vec!["Clem", "Iris", "Bot 2"]);
+    assert_eq!(
+        app.sieges[1],
+        Siege::Ia(Adversaire::Ismcts { simulations: 100 })
+    );
+    assert!(app.suggestions_actives);
+    // Même graine, même distribution
+    let bis = App::depuis_config(&config).unwrap();
+    assert_eq!(app.partie.joueurs[0].main, bis.partie.joueurs[0].main);
+}
+
+#[test]
+fn menu_is_only_reachable_at_game_over() {
+    let mut app = App::nouvelle_avec_graine(1);
+    app.appliquer(Action::Menu);
+    assert!(!app.retour_menu);
+    app.partie.joueurs[1].main.clear();
+    app.appliquer(Action::Menu);
+    assert!(app.retour_menu);
+}

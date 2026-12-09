@@ -73,3 +73,17 @@ fn threaded_turn_returns_updated_game() {
     assert_eq!(tour.partie.index_joueur_courant, 1);
     assert!(!tour.journal.is_empty());
 }
+
+#[test]
+fn ismcts_plays_a_full_turn_and_logs_it() {
+    let mut partie = partie_a_deux(5);
+    let journal = Adversaire::Ismcts { simulations: 20 }
+        .jouer_tour(&mut partie)
+        .unwrap();
+    assert!(!journal.is_empty());
+    assert!(
+        journal.iter().all(|ligne| ligne.starts_with("Alice ")),
+        "{journal:?}"
+    );
+    assert_eq!(partie.index_joueur_courant, 1);
+}

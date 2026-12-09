@@ -76,3 +76,29 @@ fn key_release_is_ignored() {
     };
     assert_eq!(action_depuis_touche(relache), None);
 }
+
+#[test]
+fn m_returns_to_menu() {
+    assert_eq!(
+        action_depuis_touche(appui(KeyCode::Char('m'), KeyModifiers::NONE)),
+        Some(Action::Menu)
+    );
+}
+
+#[test]
+fn config_keys_send_letters_to_text_fields() {
+    let config = |code| action_config_depuis_touche(appui(code, KeyModifiers::NONE));
+    // 'q' s'écrit dans un nom : il ne quitte pas l'écran de configuration
+    assert_eq!(
+        config(KeyCode::Char('q')),
+        Some(ActionConfig::Caractere('q'))
+    );
+    assert_eq!(config(KeyCode::Esc), Some(ActionConfig::Quitter));
+    assert_eq!(config(KeyCode::Tab), Some(ActionConfig::Bas));
+    assert_eq!(config(KeyCode::Backspace), Some(ActionConfig::Effacer));
+    assert_eq!(config(KeyCode::Enter), Some(ActionConfig::Valider));
+    assert_eq!(
+        action_config_depuis_touche(appui(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        Some(ActionConfig::Quitter)
+    );
+}

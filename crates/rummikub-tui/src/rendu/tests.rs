@@ -184,3 +184,41 @@ fn suggestion_key_is_listed_only_when_enabled() {
     let app = App::depuis_partie(partie_imposee(), sieges()).avec_suggestions(true);
     assert!(rendre(&app, 160, 20).contains("? suggestions"));
 }
+
+#[test]
+fn config_screen_lists_fields_and_shows_active_choice() {
+    use crate::config::{ActionConfig, Config, EcranConfig};
+    let mut ecran = EcranConfig::nouveau(Config::default());
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    terminal
+        .draw(|frame| dessiner_config(frame, &ecran))
+        .unwrap();
+    let texte = |terminal: &Terminal<TestBackend>| {
+        let buffer = terminal.backend().buffer();
+        (0..24)
+            .map(|y| (0..90).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let ecran_texte = texte(&terminal);
+    for attendu in [
+        "Votre nom",
+        "Adversaire 1",
+        "Heuristique",
+        "Graine",
+        "aléatoire",
+        "Suggestions (?)",
+        "[ Lancer la partie ]",
+    ] {
+        assert!(
+            ecran_texte.contains(attendu),
+            "{attendu} absent :\n{ecran_texte}"
+        );
+    }
+    // Remonter sur « Suggestions » : la valeur active s'encadre de ◀ ▶
+    ecran.appliquer(ActionConfig::Haut);
+    terminal
+        .draw(|frame| dessiner_config(frame, &ecran))
+        .unwrap();
+    assert!(texte(&terminal).contains("◀ non ▶"));
+}

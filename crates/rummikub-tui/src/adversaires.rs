@@ -7,6 +7,7 @@ use rummikub_core::coups::Coup;
 use rummikub_core::partie::Partie;
 use rummikub_core::tuile::{Couleur, Tuile, TuileType};
 use rummikub_ia::bot_heuristique;
+use rummikub_ia::ismcts::IsMcts;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -15,6 +16,9 @@ use std::thread;
 pub enum Adversaire {
     /// Pose la combinaison qui rapporte le plus, sinon pioche
     Heuristique,
+    /// Recherche ISMCTS (ADR 0003) : plus de simulations = plus fort et
+    /// plus lent
+    Ismcts { simulations: usize },
 }
 
 /// Ce que renvoie le thread de calcul : la partie après le tour de l'IA et
@@ -41,6 +45,11 @@ impl Adversaire {
         };
         match self {
             Adversaire::Heuristique => bot_heuristique::jouer_tour_observe(partie, observateur)?,
+            Adversaire::Ismcts { simulations } => IsMcts {
+                simulations: *simulations,
+                ..IsMcts::default()
+            }
+            .jouer_tour_observe(partie, observateur)?,
         }
         Ok(journal)
     }

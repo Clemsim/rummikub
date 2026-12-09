@@ -3,6 +3,7 @@
 
 use crate::app::{App, FinDePartie, Issue, Suggestions, Zone};
 use crate::brouillon::{Brouillon, POINTS_POSE_INITIALE, ranger};
+use crate::config::{Champ, EcranConfig, TypeAdversaire};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -250,7 +251,7 @@ fn lignes_etat(app: &App) -> Vec<Line<'static>> {
         )
     };
     let touches = if app.fin_de_partie().is_some() || app.erreur_ia.is_some() {
-        "n nouvelle partie · q quitter".to_string()
+        "n nouvelle partie · m menu · q quitter".to_string()
     } else {
         format!(
             "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
@@ -328,7 +329,7 @@ fn dessiner_fin(frame: &mut Frame, fin: &FinDePartie) {
     }
     lignes.push(Line::from(""));
     lignes.push(
-        Line::from("n nouvelle partie · q quitter")
+        Line::from("n nouvelle partie · m menu · q quitter")
             .style(Style::new().dark_gray())
             .centered(),
     );
@@ -486,6 +487,125 @@ pub fn lignes_de_tuiles(spans: Vec<Span<'static>>, largeur: u16) -> Vec<Line<'st
         lignes.push(Line::default());
     }
     lignes
+}
+
+/// L'écran de configuration : un formulaire centré, une ligne par champ,
+/// le champ courant en vidéo inverse. Les valeurs à choisir s'affichent
+/// « ◀ valeur ▶ », les champs texte avec un curseur quand ils sont actifs.
+pub fn dessiner_config(frame: &mut Frame, ecran: &EcranConfig) {
+    let config = &ecran.config;
+    let champ_courant = ecran.champ_courant();
+    let mut lignes = vec![Line::from("")];
+    for champ in ecran.champs() {
+        let actif = champ == champ_courant;
+        let (libelle, valeur) = match champ {
+            Champ::NomHumain => ("Votre nom".to_string(), texte(&config.nom_humain, actif)),
+            Champ::NombreAdversaires => (
+                "Adversaires".to_string(),
+                choix(config.adversaires.len().to_string(), actif),
+            ),
+            Champ::Type(i) => (
+                format!("Adversaire {}", i + 1),
+                choix(
+                    config.adversaires[i].type_adversaire.libelle().to_string(),
+                    actif,
+                ),
+            ),
+            Champ::Simulations(i) => (
+                "  Simulations".to_string(),
+                choix(config.adversaires[i].simulations.to_string(), actif),
+            ),
+            Champ::NomAdversaire(i) => (
+                "  Nom".to_string(),
+                texte(&config.adversaires[i].nom, actif),
+            ),
+            Champ::Graine => {
+                let valeur = if config.graine.is_empty() && !actif {
+                    "  aléatoire".to_string()
+                } else {
+                    texte(&config.graine, actif)
+                };
+                ("Graine".to_string(), valeur)
+            }
+            Champ::Suggestions => (
+                "Suggestions (?)".to_string(),
+                choix(
+                    if config.suggestions { "oui" } else { "non" }.to_string(),
+                    actif,
+                ),
+            ),
+            Champ::Lancer => {
+                lignes.push(Line::from(""));
+                let style = if actif {
+                    Style::new().reversed().bold()
+                } else {
+                    Style::new().bold()
+                };
+                lignes.push(Line::from(Span::styled("[ Lancer la partie ]", style)).centered());
+                continue;
+            }
+        };
+        let style = if actif {
+            Style::new().reversed()
+        } else {
+            Style::new()
+        };
+        // Une ligne vide sépare les adversaires
+        if matches!(champ, Champ::Type(_) | Champ::Graine) {
+            lignes.push(Line::from(""));
+        }
+        let couleur_valeur = match champ {
+            Champ::Type(i) if config.adversaires[i].type_adversaire == TypeAdversaire::Ismcts => {
+                Style::new().magenta()
+            }
+            _ => Style::new().cyan(),
+        };
+        lignes.push(Line::from(vec![
+            Span::styled(format!("  {libelle:<18}"), style),
+            Span::styled(format!(" {valeur:<20}"), style.patch(couleur_valeur)),
+        ]));
+    }
+    lignes.push(Line::from(""));
+    if let Some(erreur) = &ecran.erreur {
+        lignes.push(Line::from(Span::styled(erreur.clone(), Style::new().red().bold())).centered());
+    }
+    lignes.push(
+        Line::from("↑↓ choisir · ←→ changer · tapez pour écrire · entrée valider · échap quitter")
+            .style(Style::new().dark_gray())
+            .centered(),
+    );
+
+    let zone_ecran = frame.area();
+    let hauteur = (lignes.len() as u16 + 2).min(zone_ecran.height);
+    let largeur = 84.min(zone_ecran.width);
+    let [zone] = Layout::vertical([Constraint::Length(hauteur)])
+        .flex(Flex::Center)
+        .areas(zone_ecran);
+    let [zone] = Layout::horizontal([Constraint::Length(largeur)])
+        .flex(Flex::Center)
+        .areas(zone);
+    frame.render_widget(
+        Paragraph::new(lignes).block(Block::bordered().title(" Rummikub — nouvelle partie ")),
+        zone,
+    );
+}
+
+/// « ◀ valeur ▶ » pour le champ actif, la valeur seule sinon
+fn choix(valeur: String, actif: bool) -> String {
+    if actif {
+        format!("◀ {valeur} ▶")
+    } else {
+        format!("  {valeur}")
+    }
+}
+
+/// La valeur d'un champ texte, suivie d'un curseur quand il est actif
+fn texte(valeur: &str, actif: bool) -> String {
+    if actif {
+        format!("  {valeur}▏")
+    } else {
+        format!("  {valeur}")
+    }
 }
 
 #[cfg(test)]

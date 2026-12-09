@@ -5,6 +5,7 @@
 
 use crate::adversaires::{self, Adversaire, TourJoue, nom_tuile};
 use crate::brouillon::{Brouillon, Cible, Soumission};
+use crate::config::Config;
 use rummikub_core::combinaison::Combinaison;
 use rummikub_core::coups::{Coup, coups_possibles};
 use rummikub_core::partie::{Partie, VuePartie};
@@ -19,6 +20,8 @@ pub enum Action {
     Piocher,
     /// Relance une partie avec les mêmes joueurs (depuis l'écran de fin)
     NouvellePartie,
+    /// Retourne à l'écran de configuration (depuis l'écran de fin)
+    Menu,
     /// Déplace le curseur
     Deplacer(Direction),
     /// Passe du plateau à la main et inversement
@@ -204,6 +207,8 @@ pub struct App {
     pub id_humain: usize,
     /// Passe à vrai quand l'utilisateur demande à quitter
     pub quitter: bool,
+    /// Passe à vrai quand l'utilisateur demande l'écran de configuration
+    pub retour_menu: bool,
     /// Historique des coups, du plus ancien au plus récent
     pub journal: Vec<String>,
     /// Message ponctuel pour l'humain (coup refusé, etc.)
@@ -224,28 +229,23 @@ pub struct App {
 }
 
 impl App {
-    /// Configuration par défaut tant que l'écran de configuration n'existe
-    /// pas : l'humain contre le bot heuristique
-    fn configuration_par_defaut() -> (Vec<String>, Vec<Siege>) {
-        (
-            vec!["Vous".to_string(), "Bot".to_string()],
-            vec![Siege::Humain, Siege::Ia(Adversaire::Heuristique)],
-        )
+    /// Nouvelle partie selon les réglages de l'écran de configuration
+    pub fn depuis_config(config: &Config) -> Result<Self, String> {
+        let partie = match config.graine()? {
+            Some(graine) => Partie::nouvelle_avec_graine(config.noms(), graine)?,
+            None => Partie::nouvelle(config.noms())?,
+        };
+        Ok(Self::depuis_partie(partie, config.sieges()).avec_suggestions(config.suggestions))
     }
 
-    /// Nouvelle partie à distribution aléatoire, l'humain joue en premier
-    pub fn nouvelle() -> Self {
-        let (noms, sieges) = Self::configuration_par_defaut();
-        let partie = Partie::nouvelle(noms).expect("2 joueurs est une configuration valide");
-        Self::depuis_partie(partie, sieges)
-    }
-
-    /// Nouvelle partie à distribution déterministe (rejeu, tests)
+    /// Partie par défaut (l'humain contre un bot heuristique) à distribution
+    /// déterministe : rejeu, tests
     pub fn nouvelle_avec_graine(graine: u64) -> Self {
-        let (noms, sieges) = Self::configuration_par_defaut();
-        let partie = Partie::nouvelle_avec_graine(noms, graine)
-            .expect("2 joueurs est une configuration valide");
-        Self::depuis_partie(partie, sieges)
+        let config = Config {
+            graine: graine.to_string(),
+            ..Config::default()
+        };
+        Self::depuis_config(&config).expect("la configuration par défaut est valide")
     }
 
     /// Une partie déjà préparée, avec un siège par joueur. Exactement un
@@ -267,6 +267,7 @@ impl App {
             sieges,
             id_humain,
             quitter: false,
+            retour_menu: false,
             journal: Vec::new(),
             message: None,
             erreur_ia: None,
@@ -345,6 +346,14 @@ impl App {
             Action::Piocher => self.piocher(),
             Action::NouvellePartie => {
                 self.nouvelle_partie();
+                Ok(())
+            }
+            Action::Menu => {
+                // Seulement en fin de partie : une partie en cours ne se perd
+                // pas sur une touche
+                if self.fin_de_partie().is_some() || self.erreur_ia.is_some() {
+                    self.retour_menu = true;
+                }
                 Ok(())
             }
             Action::Deplacer(direction) => {
