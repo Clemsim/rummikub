@@ -468,3 +468,18 @@ fn human_can_play_second_and_ai_opens() {
     assert!(app.tour_humain());
     assert!(app.journal[0].starts_with("Bot 1 "), "{:?}", app.journal);
 }
+
+#[test]
+fn help_opens_anytime_and_any_key_closes_it() {
+    let mut app = App::nouvelle_avec_graine(42);
+    app.appliquer(Action::Aide);
+    assert!(app.aide_ouverte);
+    // Une touche ferme l'aide sans agir : la main n'a pas bougé
+    app.appliquer(Action::Piocher);
+    assert!(!app.aide_ouverte);
+    assert_eq!(app.partie.joueurs[0].main.len(), 14);
+    // q quitte même depuis l'aide
+    app.appliquer(Action::Aide);
+    app.appliquer(Action::Quitter);
+    assert!(app.quitter);
+}

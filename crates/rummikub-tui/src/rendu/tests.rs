@@ -222,3 +222,30 @@ fn config_screen_lists_fields_and_shows_active_choice() {
         .unwrap();
     assert!(texte(&terminal).contains("◀ non ▶"));
 }
+
+#[test]
+fn help_screen_lists_keys_and_legend() {
+    let mut app = App::depuis_partie(partie_imposee(), sieges());
+    app.appliquer(crate::app::Action::Aide);
+    let ecran = rendre(&app, 100, 44);
+    for attendu in [
+        "Aide",
+        "valider le tour",
+        "couper la combinaison",
+        "désactivées",
+        "Légende",
+        "tuile sélectionnée",
+        "une touche pour fermer",
+    ] {
+        assert!(ecran.contains(attendu), "{attendu} absent :\n{ecran}");
+    }
+}
+
+#[test]
+fn help_screen_compacts_in_a_short_terminal() {
+    let mut app = App::depuis_partie(partie_imposee(), sieges());
+    app.appliquer(crate::app::Action::Aide);
+    let ecran = rendre(&app, 100, 30);
+    assert!(ecran.contains("Déplacement"));
+    assert!(ecran.contains("une touche pour fermer"), "{ecran}");
+}

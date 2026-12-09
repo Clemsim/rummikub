@@ -44,6 +44,8 @@ fn editing_keys_map_to_draft_actions() {
         (KeyCode::Esc, Action::Annuler),
         (KeyCode::Char('s'), Action::Trier),
         (KeyCode::Char('?'), Action::Suggestions),
+        (KeyCode::Char('h'), Action::Aide),
+        (KeyCode::F(1), Action::Aide),
     ];
     for (code, action) in cas {
         assert_eq!(

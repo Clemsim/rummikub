@@ -137,6 +137,119 @@ pub fn dessiner(frame: &mut Frame, app: &App) {
     if let Some(fin) = app.fin_de_partie() {
         dessiner_fin(frame, &fin);
     }
+    if app.aide_ouverte {
+        dessiner_aide(frame, app.suggestions_actives);
+    }
+}
+
+/// L'écran d'aide : toutes les touches, par thème, et la légende des
+/// marques visuelles (avec de vraies tuiles d'exemple)
+fn dessiner_aide(frame: &mut Frame, suggestions_actives: bool) {
+    let titre = |texte: &str| {
+        Line::from(Span::styled(
+            texte.to_string(),
+            Style::new().bold().underlined(),
+        ))
+    };
+    let touche = |touche: &str, effet: &str| {
+        Line::from(vec![
+            Span::styled(format!("  {touche:<10}"), Style::new().cyan()),
+            Span::raw(effet.to_string()),
+        ])
+    };
+    let exemple = Tuile::nouvelle_standard(0, Couleur::Rouge, 7);
+    let legende = |marques: Marques, effet: &str| {
+        Line::from(vec![
+            Span::raw("  "),
+            span_tuile_marquee(&exemple, marques),
+            Span::raw(format!("      {effet}")),
+        ])
+    };
+
+    let mut lignes = vec![
+        titre("Déplacement"),
+        touche("←↑↓→", "déplacer le curseur (↑ depuis la main : plateau)"),
+        touche("tab", "passer du plateau à la main et inversement"),
+        Line::from(""),
+        titre("Brouillon du tour"),
+        touche("espace", "sélectionner ou désélectionner une tuile"),
+        touche(
+            "entrée",
+            "déposer la sélection sous le curseur : combinaison,",
+        ),
+        touche("", "« + nouvelle combinaison » ou main"),
+        touche("x", "couper la combinaison avant la tuile pointée"),
+        touche("s", "trier la main par couleur ou par valeur"),
+        touche("échap", "vider la sélection, puis annuler le brouillon"),
+    ];
+    lignes.push(if suggestions_actives {
+        touche("?", "suggestions : entrée applique, elles s'enchaînent")
+    } else {
+        touche("?", "suggestions (désactivées : option du menu)")
+    });
+    lignes.extend([
+        Line::from(""),
+        titre("Tour"),
+        touche("v", "valider le tour"),
+        touche("p", "piocher (termine le tour)"),
+        Line::from(""),
+        titre("Partie"),
+        touche("n", "nouvelle partie, mêmes réglages (fin de partie)"),
+        touche("m", "retour au menu (fin de partie)"),
+        touche("q", "quitter"),
+        Line::from(""),
+        titre("Légende"),
+        legende(
+            Marques {
+                selection: true,
+                ..Marques::default()
+            },
+            "tuile sélectionnée",
+        ),
+        legende(
+            Marques {
+                posee: true,
+                ..Marques::default()
+            },
+            "posée depuis votre main pendant ce tour",
+        ),
+        legende(
+            Marques {
+                attenuee: true,
+                ..Marques::default()
+            },
+            "combinaison verrouillée avant votre pose initiale",
+        ),
+        Line::from(vec![
+            Span::styled("  ✓ 30", Style::new().green()),
+            Span::raw(" / "),
+            Span::styled("✗", Style::new().red().bold()),
+            Span::raw("  combinaison modifiée valide (points) / invalide"),
+        ]),
+        Line::from(""),
+        Line::from("une touche pour fermer")
+            .style(Style::new().dark_gray())
+            .centered(),
+    ]);
+
+    let zone_ecran = frame.area();
+    // Terminal trop bas : les lignes vides sautent pour tout garder visible
+    if lignes.len() as u16 + 2 > zone_ecran.height {
+        lignes.retain(|ligne| ligne.width() > 0);
+    }
+    let hauteur = (lignes.len() as u16 + 2).min(zone_ecran.height);
+    let largeur = 66.min(zone_ecran.width);
+    let [zone] = Layout::vertical([Constraint::Length(hauteur)])
+        .flex(Flex::Center)
+        .areas(zone_ecran);
+    let [zone] = Layout::horizontal([Constraint::Length(largeur)])
+        .flex(Flex::Center)
+        .areas(zone);
+    frame.render_widget(Clear, zone);
+    frame.render_widget(
+        Paragraph::new(lignes).block(Block::bordered().title(" Aide ")),
+        zone,
+    );
 }
 
 /// Une suggestion sur une ligne : « Poser » et les combinaisons avec leurs
@@ -254,8 +367,8 @@ fn lignes_etat(app: &App) -> Vec<Line<'static>> {
         "n nouvelle partie · m menu · q quitter".to_string()
     } else {
         format!(
-            "flèches/tab bouger · espace choisir · entrée déposer · x couper · \
-             v valider · p piocher · échap annuler · s tri{} · q quitter",
+            "h aide · espace choisir · entrée déposer · v valider · p piocher · \
+             échap annuler{} · q quitter",
             if app.suggestions_actives {
                 " · ? suggestions"
             } else {

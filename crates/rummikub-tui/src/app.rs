@@ -40,6 +40,8 @@ pub enum Action {
     Trier,
     /// Ouvre ou ferme le panneau des suggestions
     Suggestions,
+    /// Ouvre l'écran d'aide (n'importe quelle touche le ferme)
+    Aide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +226,8 @@ pub struct App {
     pub suggestions_actives: bool,
     /// Panneau des suggestions, s'il est ouvert
     pub suggestions: Option<Suggestions>,
+    /// L'écran d'aide est-il affiché ?
+    pub aide_ouverte: bool,
     /// Les réglages qui ont lancé la partie, s'il y en a : « nouvelle
     /// partie » les reprend (place aléatoire retirée au sort)
     config: Option<Config>,
@@ -282,6 +286,7 @@ impl App {
             curseur: Curseur::default(),
             suggestions_actives: false,
             suggestions: None,
+            aide_ouverte: false,
             config: None,
             calcul: None,
         }
@@ -342,6 +347,16 @@ impl App {
     pub fn appliquer(&mut self, action: Action) {
         // Un message ne survit pas à l'action suivante
         self.message = None;
+        // L'aide se ferme sur n'importe quelle touche (quitter reste possible)
+        if self.aide_ouverte {
+            self.aide_ouverte = false;
+            self.quitter = action == Action::Quitter;
+            return;
+        }
+        if action == Action::Aide {
+            self.aide_ouverte = true;
+            return;
+        }
         if self.suggestions.is_some() {
             self.appliquer_dans_suggestions(action);
             return;
@@ -393,6 +408,8 @@ impl App {
                 Ok(())
             }
             Action::Suggestions => self.ouvrir_suggestions(),
+            // Traitée avant le match
+            Action::Aide => Ok(()),
         };
         if let Err(message) = resultat {
             self.message = Some(message);
