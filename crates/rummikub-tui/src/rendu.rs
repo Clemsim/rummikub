@@ -504,6 +504,10 @@ pub fn dessiner_config(frame: &mut Frame, ecran: &EcranConfig) {
                 "Adversaires".to_string(),
                 choix(config.adversaires.len().to_string(), actif),
             ),
+            Champ::Place => (
+                "Votre place".to_string(),
+                choix(config.place.libelle(), actif),
+            ),
             Champ::Type(i) => (
                 format!("Adversaire {}", i + 1),
                 choix(

@@ -5,6 +5,8 @@
 
 use crate::adversaires::Adversaire;
 use crate::app::Siege;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
 /// Les forces proposées pour ISMCTS, en nombre de simulations par décision
 pub const SIMULATIONS: [usize; 8] = [50, 100, 200, 300, 500, 1000, 2000, 5000];
@@ -33,6 +35,26 @@ impl TypeAdversaire {
         match self {
             TypeAdversaire::Heuristique => TypeAdversaire::Ismcts,
             TypeAdversaire::Ismcts => TypeAdversaire::Heuristique,
+        }
+    }
+}
+
+/// La place de l'humain dans l'ordre de jeu
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Index dans l'ordre de jeu (0 = joue en premier)
+    Numero(usize),
+    /// Tirée au sort au lancement ; dérivée de la graine si elle est saisie,
+    /// pour qu'une même graine rejoue exactement la même partie
+    Aleatoire,
+}
+
+impl Place {
+    pub fn libelle(self) -> String {
+        match self {
+            Place::Numero(0) => "1re".to_string(),
+            Place::Numero(i) => format!("{}e", i + 1),
+            Place::Aleatoire => "aléatoire".to_string(),
         }
     }
 }
@@ -68,7 +90,9 @@ impl ConfigAdversaire {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub nom_humain: String,
-    /// De 1 à 3 adversaires, dans l'ordre de jeu après l'humain
+    /// La place de l'humain dans l'ordre de jeu
+    pub place: Place,
+    /// De 1 à 3 adversaires, dans l'ordre de jeu (l'humain s'insère à sa place)
     pub adversaires: Vec<ConfigAdversaire>,
     /// Graine telle que saisie : vide = distribution aléatoire
     pub graine: String,
@@ -80,6 +104,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             nom_humain: "Vous".to_string(),
+            place: Place::Numero(0),
             adversaires: vec![ConfigAdversaire::par_defaut(1)],
             graine: String::new(),
             suggestions: false,
@@ -100,9 +125,32 @@ impl Config {
             .map_err(|_| format!("Graine invalide : « {graine} » (un entier positif, ou vide)."))
     }
 
-    /// Les noms dans l'ordre de jeu, l'humain en premier ; un nom laissé
-    /// vide reprend sa valeur par défaut
-    pub fn noms(&self) -> Vec<String> {
+    /// Nombre total de joueurs, humain compris
+    pub fn nombre_joueurs(&self) -> usize {
+        self.adversaires.len() + 1
+    }
+
+    /// La place effective de l'humain (0 = premier). Une place aléatoire
+    /// est tirée ici : à partir de la graine si elle est saisie (même
+    /// graine, même place), au hasard sinon.
+    pub fn place_effective(&self) -> Result<usize, String> {
+        let joueurs = self.nombre_joueurs();
+        Ok(match self.place {
+            Place::Numero(place) => place.min(joueurs - 1),
+            Place::Aleatoire => match self.graine()? {
+                // Graine dérivée : la place ne doit pas être corrélée au
+                // mélange de la pioche, qui part de la même graine
+                Some(graine) => {
+                    StdRng::seed_from_u64(graine ^ 0x9E37_79B9_7F4A_7C15).random_range(0..joueurs)
+                }
+                None => rand::rng().random_range(0..joueurs),
+            },
+        })
+    }
+
+    /// Les noms dans l'ordre de jeu, l'humain à la place donnée ; un nom
+    /// laissé vide reprend sa valeur par défaut
+    pub fn noms(&self, place: usize) -> Vec<String> {
         let nom_ou = |nom: &str, defaut: String| {
             let nom = nom.trim();
             if nom.is_empty() {
@@ -111,25 +159,25 @@ impl Config {
                 nom.to_string()
             }
         };
-        std::iter::once(nom_ou(&self.nom_humain, "Vous".to_string()))
-            .chain(
-                self.adversaires
-                    .iter()
-                    .enumerate()
-                    .map(|(i, adversaire)| nom_ou(&adversaire.nom, format!("Bot {}", i + 1))),
-            )
-            .collect()
+        let mut noms: Vec<String> = self
+            .adversaires
+            .iter()
+            .enumerate()
+            .map(|(i, adversaire)| nom_ou(&adversaire.nom, format!("Bot {}", i + 1)))
+            .collect();
+        noms.insert(place, nom_ou(&self.nom_humain, "Vous".to_string()));
+        noms
     }
 
-    /// Un siège par joueur, l'humain en premier
-    pub fn sieges(&self) -> Vec<Siege> {
-        std::iter::once(Siege::Humain)
-            .chain(
-                self.adversaires
-                    .iter()
-                    .map(|adversaire| Siege::Ia(adversaire.adversaire())),
-            )
-            .collect()
+    /// Un siège par joueur dans l'ordre de jeu, l'humain à la place donnée
+    pub fn sieges(&self, place: usize) -> Vec<Siege> {
+        let mut sieges: Vec<Siege> = self
+            .adversaires
+            .iter()
+            .map(|adversaire| Siege::Ia(adversaire.adversaire()))
+            .collect();
+        sieges.insert(place, Siege::Humain);
+        sieges
     }
 }
 
@@ -138,6 +186,7 @@ impl Config {
 pub enum Champ {
     NomHumain,
     NombreAdversaires,
+    Place,
     Type(usize),
     /// Seulement pour un adversaire ISMCTS
     Simulations(usize),
@@ -193,7 +242,7 @@ impl EcranConfig {
 
     /// Les champs visibles, dans l'ordre d'affichage
     pub fn champs(&self) -> Vec<Champ> {
-        let mut champs = vec![Champ::NomHumain, Champ::NombreAdversaires];
+        let mut champs = vec![Champ::NomHumain, Champ::NombreAdversaires, Champ::Place];
         for (i, adversaire) in self.config.adversaires.iter().enumerate() {
             champs.push(Champ::Type(i));
             if adversaire.type_adversaire == TypeAdversaire::Ismcts {
@@ -268,6 +317,30 @@ impl EcranConfig {
                 } else if !plus && adversaires.len() > *ADVERSAIRES.start() {
                     adversaires.pop();
                 }
+                // Une place fixe ne peut pas dépasser le nombre de joueurs
+                let joueurs = self.config.nombre_joueurs();
+                if let Place::Numero(place) = self.config.place
+                    && place >= joueurs
+                {
+                    self.config.place = Place::Numero(joueurs - 1);
+                }
+            }
+            Champ::Place => {
+                // Cycle : 1re, 2e… dernière, aléatoire
+                let choix: Vec<Place> = (0..self.config.nombre_joueurs())
+                    .map(Place::Numero)
+                    .chain([Place::Aleatoire])
+                    .collect();
+                let position = choix
+                    .iter()
+                    .position(|place| *place == self.config.place)
+                    .unwrap_or(0);
+                let position = if plus {
+                    (position + 1) % choix.len()
+                } else {
+                    (position + choix.len() - 1) % choix.len()
+                };
+                self.config.place = choix[position];
             }
             Champ::Type(i) => {
                 let adversaire = &mut self.config.adversaires[i];

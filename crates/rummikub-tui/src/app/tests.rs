@@ -414,6 +414,7 @@ fn app_from_config_seats_players_in_order() {
     use crate::config::{ConfigAdversaire, TypeAdversaire};
     let config = Config {
         nom_humain: "Clem".to_string(),
+        place: crate::config::Place::Numero(0),
         adversaires: vec![
             ConfigAdversaire {
                 type_adversaire: TypeAdversaire::Ismcts,
@@ -450,4 +451,20 @@ fn menu_is_only_reachable_at_game_over() {
     app.partie.joueurs[1].main.clear();
     app.appliquer(Action::Menu);
     assert!(app.retour_menu);
+}
+
+#[test]
+fn human_can_play_second_and_ai_opens() {
+    let config = Config {
+        place: crate::config::Place::Numero(1),
+        graine: "3".to_string(),
+        ..Config::default()
+    };
+    let mut app = App::depuis_config(&config).unwrap();
+    assert_eq!(app.id_humain, 1);
+    assert_eq!(app.vue().id_joueur, 1);
+    assert!(!app.tour_humain(), "le bot joue en premier");
+    app.attendre_ia();
+    assert!(app.tour_humain());
+    assert!(app.journal[0].starts_with("Bot 1 "), "{:?}", app.journal);
 }

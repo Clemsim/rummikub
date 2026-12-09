@@ -10,9 +10,10 @@ fn ecran_sur(config: Config, champ: Champ) -> EcranConfig {
 #[test]
 fn default_config_is_one_heuristic_bot_without_suggestions() {
     let config = Config::default();
-    assert_eq!(config.noms(), vec!["Vous", "Bot 1"]);
+    assert_eq!(config.place_effective(), Ok(0));
+    assert_eq!(config.noms(0), vec!["Vous", "Bot 1"]);
     assert_eq!(
-        config.sieges(),
+        config.sieges(0),
         vec![Siege::Humain, Siege::Ia(Adversaire::Heuristique)]
     );
     assert_eq!(config.graine(), Ok(None));
@@ -36,7 +37,10 @@ fn opponent_count_stays_between_one_and_three() {
         ecran.appliquer(ActionConfig::Droite);
     }
     assert_eq!(ecran.config.adversaires.len(), 3);
-    assert_eq!(ecran.config.noms(), vec!["Vous", "Bot 1", "Bot 2", "Bot 3"]);
+    assert_eq!(
+        ecran.config.noms(0),
+        vec!["Vous", "Bot 1", "Bot 2", "Bot 3"]
+    );
     for _ in 0..5 {
         ecran.appliquer(ActionConfig::Gauche);
     }
@@ -63,7 +67,7 @@ fn ismcts_shows_a_simulations_field_with_preset_steps() {
     }
     assert_eq!(ecran.config.adversaires[0].simulations, 50);
     assert_eq!(
-        ecran.config.sieges()[1],
+        ecran.config.sieges(0)[1],
         Siege::Ia(Adversaire::Ismcts { simulations: 50 })
     );
 }
@@ -75,14 +79,14 @@ fn typing_edits_names_and_empty_name_falls_back() {
         ecran.appliquer(ActionConfig::Effacer);
     }
     assert_eq!(
-        ecran.config.noms()[0],
+        ecran.config.noms(0)[0],
         "Vous",
         "nom vide : valeur par défaut"
     );
     for c in "Clem".chars() {
         ecran.appliquer(ActionConfig::Caractere(c));
     }
-    assert_eq!(ecran.config.noms()[0], "Clem");
+    assert_eq!(ecran.config.noms(0)[0], "Clem");
     // Les touches de valeur n'ont pas d'effet sur un champ texte
     ecran.appliquer(ActionConfig::Droite);
     assert_eq!(ecran.config.nom_humain, "Clem");
@@ -133,4 +137,66 @@ fn suggestions_toggle() {
     assert!(ecran.config.suggestions);
     ecran.appliquer(ActionConfig::Gauche);
     assert!(!ecran.config.suggestions);
+}
+
+#[test]
+fn human_place_cycles_and_is_inserted_in_play_order() {
+    let mut ecran = ecran_sur(Config::default(), Champ::NombreAdversaires);
+    ecran.appliquer(ActionConfig::Droite); // 2 adversaires, 3 joueurs
+    ecran.appliquer(ActionConfig::Bas);
+    assert_eq!(ecran.champ_courant(), Champ::Place);
+    let mut vues = Vec::new();
+    for _ in 0..4 {
+        ecran.appliquer(ActionConfig::Droite);
+        vues.push(ecran.config.place);
+    }
+    assert_eq!(
+        vues,
+        vec![
+            Place::Numero(1),
+            Place::Numero(2),
+            Place::Aleatoire,
+            Place::Numero(0)
+        ]
+    );
+    ecran.appliquer(ActionConfig::Gauche);
+    assert_eq!(ecran.config.place, Place::Aleatoire);
+
+    ecran.config.place = Place::Numero(1);
+    assert_eq!(ecran.config.noms(1), vec!["Bot 1", "Vous", "Bot 2"]);
+    assert_eq!(ecran.config.sieges(1)[1], Siege::Humain);
+}
+
+#[test]
+fn fewer_opponents_clamp_a_fixed_place() {
+    let mut config = Config::default();
+    config.adversaires.push(ConfigAdversaire::par_defaut(2));
+    config.place = Place::Numero(2);
+    let mut ecran = ecran_sur(config, Champ::NombreAdversaires);
+    ecran.appliquer(ActionConfig::Gauche);
+    assert_eq!(ecran.config.place, Place::Numero(1));
+}
+
+#[test]
+fn random_place_follows_the_seed() {
+    let mut config = Config::default();
+    config.adversaires.push(ConfigAdversaire::par_defaut(2));
+    config.adversaires.push(ConfigAdversaire::par_defaut(3));
+    config.place = Place::Aleatoire;
+    let places: Vec<usize> = (0..40)
+        .map(|graine| {
+            config.graine = graine.to_string();
+            config.place_effective().unwrap()
+        })
+        .collect();
+    // Même graine, même place
+    config.graine = "7".to_string();
+    assert_eq!(config.place_effective().unwrap(), places[7]);
+    // Toutes les places sont atteintes sur 40 graines
+    for place in 0..4 {
+        assert!(
+            places.contains(&place),
+            "place {place} jamais tirée : {places:?}"
+        );
+    }
 }

@@ -224,6 +224,9 @@ pub struct App {
     pub suggestions_actives: bool,
     /// Panneau des suggestions, s'il est ouvert
     pub suggestions: Option<Suggestions>,
+    /// Les réglages qui ont lancé la partie, s'il y en a : « nouvelle
+    /// partie » les reprend (place aléatoire retirée au sort)
+    config: Option<Config>,
     /// Tour d'IA en cours de calcul dans un thread
     calcul: Option<CalculIa>,
 }
@@ -231,11 +234,15 @@ pub struct App {
 impl App {
     /// Nouvelle partie selon les réglages de l'écran de configuration
     pub fn depuis_config(config: &Config) -> Result<Self, String> {
+        let place = config.place_effective()?;
         let partie = match config.graine()? {
-            Some(graine) => Partie::nouvelle_avec_graine(config.noms(), graine)?,
-            None => Partie::nouvelle(config.noms())?,
+            Some(graine) => Partie::nouvelle_avec_graine(config.noms(place), graine)?,
+            None => Partie::nouvelle(config.noms(place))?,
         };
-        Ok(Self::depuis_partie(partie, config.sieges()).avec_suggestions(config.suggestions))
+        let mut app =
+            Self::depuis_partie(partie, config.sieges(place)).avec_suggestions(config.suggestions);
+        app.config = Some(config.clone());
+        Ok(app)
     }
 
     /// Partie par défaut (l'humain contre un bot heuristique) à distribution
@@ -275,6 +282,7 @@ impl App {
             curseur: Curseur::default(),
             suggestions_actives: false,
             suggestions: None,
+            config: None,
             calcul: None,
         }
     }
@@ -693,6 +701,18 @@ impl App {
     fn nouvelle_partie(&mut self) {
         if self.fin_de_partie().is_none() && self.erreur_ia.is_none() {
             return;
+        }
+        // Mêmes réglages, mais distribution aléatoire : « nouvelle partie »
+        // ne rejoue pas la même donne (pour cela : menu puis Entrée)
+        if let Some(config) = &self.config {
+            let config = Config {
+                graine: String::new(),
+                ..config.clone()
+            };
+            if let Ok(app) = Self::depuis_config(&config) {
+                *self = app;
+                return;
+            }
         }
         let noms = self.partie.joueurs.iter().map(|j| j.nom.clone()).collect();
         let partie = Partie::nouvelle(noms).expect("même configuration que la partie précédente");
