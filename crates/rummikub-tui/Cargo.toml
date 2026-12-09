@@ -7,3 +7,4 @@ edition = "2024"
 # ratatui ré-exporte crossterm (ratatui::crossterm) : pas de dépendance directe
 ratatui = "0.30.2"
 rummikub-core = { path = "../rummikub-core" }
+rummikub-ia = { path = "../rummikub-ia" }

@@ -9,6 +9,7 @@
 // Naming français délibéré : le lint non_snake_case reste désactivé ici aussi.
 #![allow(non_snake_case)]
 
+pub mod adversaires;
 pub mod app;
 pub mod entrees;
 pub mod rendu;

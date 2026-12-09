@@ -18,6 +18,18 @@ fn q_and_ctrl_c_quit() {
 }
 
 #[test]
+fn p_draws_and_n_restarts() {
+    assert_eq!(
+        action_depuis_touche(appui(KeyCode::Char('p'), KeyModifiers::NONE)),
+        Some(Action::Piocher)
+    );
+    assert_eq!(
+        action_depuis_touche(appui(KeyCode::Char('n'), KeyModifiers::NONE)),
+        Some(Action::NouvellePartie)
+    );
+}
+
+#[test]
 fn plain_c_and_unknown_keys_do_nothing() {
     assert_eq!(
         action_depuis_touche(appui(KeyCode::Char('c'), KeyModifiers::NONE)),

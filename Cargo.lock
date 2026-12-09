@@ -6031,6 +6031,7 @@ version = "0.1.0"
 dependencies = [
  "ratatui",
  "rummikub-core",
+ "rummikub-ia",
 ]
 
 [[package]]

@@ -4,6 +4,10 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use rummikub_tui::{app::App, entrees::action_depuis_touche, rendu::dessiner};
 use std::io;
+use std::time::Duration;
+
+/// Attente maximale d'une touche avant de relever le calcul des IA
+const INTERVALLE: Duration = Duration::from_millis(50);
 
 fn main() -> io::Result<()> {
     // ratatui::run restaure le terminal à la sortie, y compris sur panique
@@ -13,8 +17,10 @@ fn main() -> io::Result<()> {
 fn boucle(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let mut app = App::nouvelle();
     while !app.quitter {
+        app.avancer();
         terminal.draw(|frame| dessiner(frame, &app))?;
-        if let Event::Key(touche) = event::read()?
+        if event::poll(INTERVALLE)?
+            && let Event::Key(touche) = event::read()?
             && let Some(action) = action_depuis_touche(touche)
         {
             app.appliquer(action);

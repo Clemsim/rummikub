@@ -12,6 +12,8 @@ pub fn action_depuis_touche(touche: KeyEvent) -> Option<Action> {
     }
     match touche.code {
         KeyCode::Char('q') => Some(Action::Quitter),
+        KeyCode::Char('p') => Some(Action::Piocher),
+        KeyCode::Char('n') => Some(Action::NouvellePartie),
         KeyCode::Char('c') if touche.modifiers.contains(KeyModifiers::CONTROL) => {
             Some(Action::Quitter)
         }
