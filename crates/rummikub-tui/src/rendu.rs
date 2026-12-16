@@ -14,14 +14,14 @@ use rummikub_core::coups::Coup;
 use rummikub_core::partie::VuePartie;
 use rummikub_core::tuile::{Couleur, Tuile, TuileType};
 
-/// Couleur d'affichage d'une tuile. Le noir s'affiche en gris pour rester
-/// lisible sur un fond de terminal sombre.
+/// Couleur d'affichage d'une tuile. Le noir prend la couleur de texte par
+/// défaut du terminal : noir sur un thème clair, clair sur un thème sombre.
 pub fn couleur_affichage(couleur: Couleur) -> Color {
     match couleur {
         Couleur::Rouge => Color::Red,
         Couleur::Bleu => Color::Blue,
         Couleur::Jaune => Color::Yellow,
-        Couleur::Noir => Color::Gray,
+        Couleur::Noir => Color::Reset,
     }
 }
 
